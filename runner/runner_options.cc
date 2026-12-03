@@ -26,6 +26,9 @@ using hogd::json::Value;
 constexpr uint32_t kMinTxsPerBlock = kGlobalNoncesPerHeight;
 constexpr uint32_t kMinAccounts = 2; // hogd's loadgen needs two addresses
 constexpr std::string_view kExperiments[] = {"erc20_payments"};
+constexpr std::pair<std::string_view, hogd::CryptographicScheme>
+    kSignatureSchemes[] = {{"ed25519", hogd::CryptographicScheme::Ed25519},
+                           {"mldsa65", hogd::CryptographicScheme::MlDsa65}};
 // Known to hogd, but not supported: its signatures cover the whole tx, so
 // rewriting the uniquifier per block invalidates them.
 constexpr std::string_view kBasicAuthExperiment = "erc20_basic_auth_payments";
@@ -223,6 +226,8 @@ parse_options(int argc, char **argv)
       o.accounts = parse_u32(flag, value());
     } else if (flag == "--experiment") {
       o.experiment = value();
+    } else if (flag == "--signature-scheme") {
+      o.signature_scheme = value();
     } else if (flag == "--txs-per-block") {
       o.txs_per_block = parse_u32(flag, value());
     } else if (flag == "--batch-sizes") {
@@ -268,6 +273,8 @@ usage_text(std::string_view prog)
       "  --accounts <n>                loadgen accounts (default {})\n"
       "  --experiment <name>           erc20_payments, the only supported "
       "one (default {})\n"
+      "  --signature-scheme <name>     ed25519 or mldsa65: how the wallets "
+      "sign (default {})\n"
       "  --txs-per-block <n>           work txs per block, >= 4000 "
       "(default {})\n"
       "  --batch-sizes <n,n,...>       one fresh-genesis run per batch size "
@@ -280,9 +287,9 @@ usage_text(std::string_view prog)
       "runner's (default {})\n"
       "  --json-out <path>             write one JSON line per block\n"
       "  --help                        print this text\n",
-      prog, d.accounts, d.experiment, d.txs_per_block, sizes, d.warmup_blocks,
-      d.timed_blocks, d.connections_per_exec, d.coros_per_connection,
-      layout_name(d.uniquifier_layout));
+      prog, d.accounts, d.experiment, d.signature_scheme, d.txs_per_block,
+      sizes, d.warmup_blocks, d.timed_blocks, d.connections_per_exec,
+      d.coros_per_connection, layout_name(d.uniquifier_layout));
 }
 
 void
@@ -302,6 +309,13 @@ validate(const Options &o, const Roles &r)
   }
   if (!known) {
     fail(std::format("experiment must be one of {}", names));
+  }
+  if (!parse_signature_scheme(o.signature_scheme)) {
+    std::string schemes;
+    for (const auto &[name, scheme] : kSignatureSchemes) {
+      schemes += std::format("{}{}", schemes.empty() ? "" : ", ", name);
+    }
+    fail(std::format("signature_scheme must be one of {}", schemes));
   }
   if (o.txs_per_block < kMinTxsPerBlock) {
     fail(std::format("txs_per_block must be >= {}", kMinTxsPerBlock));
@@ -335,6 +349,17 @@ validate(const Options &o, const Roles &r)
     fail(std::format("bin_dir must be an absolute path, got: {}", r.bin_dir));
   }
   check_metrics_ports(r);
+}
+
+std::optional<hogd::CryptographicScheme>
+parse_signature_scheme(std::string_view name)
+{
+  for (const auto &[n, scheme] : kSignatureSchemes) {
+    if (n == name) {
+      return scheme;
+    }
+  }
+  return std::nullopt;
 }
 
 std::vector<std::string>

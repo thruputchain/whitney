@@ -9,7 +9,7 @@ Whitney measures ERC20 payments per second inside the node, as cores are added t
 - `hog-exec` proposal execution (`executorsched_propose_batch`) of signed ERC20 payment txs, in batches.
 - `hog-db` snapshot, close, and commit.
 - `hog-event` open, close, and commit of each block, including their fsyncs. In the published setup (tmpfs) these fsyncs cost almost nothing. See [Storage](#storage).
-- Ed25519 signature verification. Each tx goes through the `simple_wallet` contract, and the contract checks an Ed25519 signature. The load generator signs every tx before timing starts. The timed window pays for verification, not for signing.
+- Signature verification. Each tx goes through a wallet contract, and the contract checks the owner's signature: Ed25519 in `simple_wallet` (the default), or ML-DSA-65 in `simple_wallet_mldsa`. See [Signature schemes](#signature-schemes). The load generator signs every tx before timing starts. The timed window pays for verification, not for signing.
 
 ### Out of the path
 
@@ -29,7 +29,7 @@ It is not a forecast of end-to-end throughput. A full node adds consensus, a mem
 
 ## Workload
 
-- Contracts: `itc_erc20` and `simple_wallet`. Both are RV32 contracts. This is a native RV32 ERC20, not an EVM ERC20.
+- Contracts: `itc_erc20` and `simple_wallet` (or `simple_wallet_mldsa`). All are RV32 contracts. This is a native RV32 ERC20, not an EVM ERC20.
 - Balance updates use native strict-increment integer operations. This sets how much the txs conflict with each other.
 - Each tx is a constant-amount transfer between two accounts. The pair is random and uniform, and the two accounts are always different.
 - The published scenarios use 100 funded accounts (high contention: many txs touch the same balances) and, in the `-wide` scenarios, 10,000 accounts (low contention). `accounts` is a scenario key.
@@ -40,6 +40,25 @@ It is not a forecast of end-to-end throughput. A full node adds consensus, a mem
 - Every nonce is unique in a run: block i, tx j gets nonce i × txs_per_block + j, in both layouts.
 - The workload (`experiment`) is `erc20_payments`, the only supported one. Whitney rejects `erc20_basic_auth_payments`: its signatures cover the uniquifier, so the per-block rewrite would make them invalid.
 - The pair choice has no seed yet. It uses the system random source, so two runs do not make the same txs. Whitney publishes a hash of the generated work txs for each batch-size run instead. The hash is in the `work_tx_hash` field of each trial line.
+
+## Signature schemes
+
+The scenario key `signature_scheme` sets how the wallets sign the work txs. The rest of the workload does not change.
+
+| `signature_scheme` | Wallet contract | Signature | Public key | Verify gas |
+|---|---|---|---|---|
+| `"ed25519"` (default) | `simple_wallet` | 64 bytes | 32 bytes | 17,750 + 131 per 128-byte SHA-512 block of the message |
+| `"mldsa65"` | `simple_wallet_mldsa` | 3,309 bytes | 1,952 bytes | 46,592 + 160 per 136-byte SHAKE256 block of the message and a 66-byte prefix |
+
+The syscall base cost comes on top of the verify gas.
+
+- ML-DSA-65 is FIPS 204 ML-DSA at security category 3, pure (no pre-hash), with an empty context string. The load generator derives each wallet's key from a seed, and it signs in parallel before timing starts.
+- Both wallets sign the inner calldata only, not the uniquifier. So the per-block uniquifier rewrite keeps both kinds of signature valid.
+- Verification runs inside the contract, on the executor, in the timed window. This is the same path as the published Ed25519 curves. A full node can also check signatures in the auth server (`hog-auth`), off the execution path. Whitney does not measure that path yet.
+- `hogd` verifies ML-DSA with the portable C code of mldsa-native, so every validator runs the same code. With `mldsa_native = true`, Whitney builds `hogd` with `HOGD_MLDSA_NATIVE=ON`, and verification uses the mldsa-native AVX2 backends. `hogd` does not ship that build. The `-mldsa-avx2` curves show what those backends would give. The archive manifest records the flag, and Whitney refuses an archive whose flag does not match the scenario.
+- An ML-DSA-65 tx is 3,245 bytes larger than an Ed25519 tx. The runner sends every work tx to an executor, and each executor sends every tx body to `hog-event`, so the runner, executor, and event NICs carry many more bytes per tx. The runner prints `work_tx_bytes`, the encoded size of one block of work txs. tps × `work_tx_bytes` / txs per block is the tx payload send rate, without RPC framing and packet headers. The `sar` data shows the NIC load, so it shows if a NIC limits an ML-DSA curve.
+- `hog-event` refuses a block whose stored record passes 2 GiB, and that record holds every tx body. Ed25519 reaches it at about 4,500,000 txs per block, ML-DSA-65 at about 575,000. So the comparison runs on the core curve only, with 7,500 txs per core per block (480,000 at K = 64) for every scheme: `exec-cores-l3-pq-ed25519`, `exec-cores-l3-pq-mldsa`, and `exec-cores-l3-pq-mldsa-avx2`. Its blocks are about a quarter of the published core curve's, so fixed per-block costs are a larger part of each block. Compare the three with each other, not with `exec-cores-l3`. There is no ML-DSA host curve yet: a block that fits holds too few txs for 8 executor hosts, and one runner NIC carries too few ML-DSA txs per second.
+- Each trial line records `signature_scheme`. Summaries never pool runs with different `signature_scheme` or `mldsa_native` values. Trial lines and scenarios from before these keys read as `"ed25519"` and `false`: older Whitney could run nothing else.
 
 ## Machine count
 
@@ -139,8 +158,9 @@ Whitney builds `hogd` from source at a pinned ref.
 
 - The build runs inside a toolchain container. Whitney builds the container from the `.devcontainer/Dockerfile` of `hogd` at that ref.
 - Release flags: Release build, gcc, `-DBUILD_ARCHITECTURE=znver5 -DRUST_BUILD_CPU=znver5`, plus `-DBUILD_BENCHMARKS=ON`. `--arch znver4` exists for local tests on Zen 4 machines. Published runs use `znver5`.
+- Scenarios with `mldsa_native = true` add `-DHOGD_MLDSA_NATIVE=ON` (`build.sh --mldsa-native`). See [Signature schemes](#signature-schemes).
 - `whitney-runner` and `control_server` come from the same build. `control_server` rejects calls from a build with a different git hash.
-- The output is one archive. Its key is `<hogd_ref>-<whitney_src_hash12>-<arch>`. A SHA-256 file sits next to it. Every host gets the same archive and checks the hash.
+- The output is one archive. Its key is `<hogd_ref>-<whitney_src_hash12>-<arch>`. The hash covers the build flags too. A SHA-256 file sits next to it. Every host gets the same archive and checks the hash.
 - The manifest inside the archive records the `hogd` ref and commit, the flags, the toolchain versions (gcc, clang, rustc, cmake), and the toolchain image digest.
 - The claim is "built from tag X with the release `znver5` flags". It is not "byte-for-byte the shipped binaries".
 - The toolchain image is not fully pinned yet. Two builders can get different toolchain versions from the same ref. The manifest records what was used. Before a public result, the exact image will be published and referenced by digest.
@@ -171,4 +191,5 @@ Every run records per-second metrics of each host it uses and of each daemon on 
 - The toolchain image is recorded by digest, but it is not published yet.
 - The numbers are for this hardware, in one availability zone. Other hardware gives other numbers.
 - The host curve uses a fixed 4,000,000 txs per block, because `hog-event` cannot commit a larger block yet ([Run shape](#run-shape)). Blocks get shorter as N grows, so the fixed close cost is a larger part of each block at N = 8.
+- ML-DSA signatures are checked in the wallet contract only, not in the auth server ([Signature schemes](#signature-schemes)).
 - jemalloc is preloaded into `hog-exec` by Whitney. The `hogd` build itself uses glibc malloc ([Allocator](#allocator)).

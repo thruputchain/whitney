@@ -6,7 +6,8 @@
 # docs/usage.md, Scenarios).
 name = "ec2-smoke-single"
 # Set hogd_ref to a hogd tag or commit that has the HOGD_EXTRA_BENCH_DIRS
-# bench hook (see docs/usage.md, Scenarios).
+# bench hook and LoadgenRpc::generate_erc20_payments_experiment (see
+# docs/usage.md, Scenarios).
 hogd_ref = "SET-ME"
 region = "us-west-2"
 availability_zone = ""

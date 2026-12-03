@@ -76,7 +76,7 @@ You need an AWS account and some patience. A full host sweep keeps 11 large inst
    - `exec-cores-l3` and `exec-cores-l3-wide`: cores on one host;
    - `exec-scaling-l3` and `exec-scaling-l3-wide`: executor hosts.
 
-   The `-wide` ones use 10,000 accounts.
+   The `-wide` ones use 10,000 accounts. The `exec-cores-l3-pq-*` scenarios (not published yet) compare Ed25519 with ML-DSA-65 signatures at equal block sizes.
 6. **Make the table and the chart:**
 
    ```sh

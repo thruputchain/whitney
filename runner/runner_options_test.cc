@@ -197,6 +197,7 @@ TEST(ParseOptions, DefaultsMatchTodaysJob)
   EXPECT_EQ(o.roles_path, "/etc/whitney/roles.json");
   EXPECT_EQ(o.accounts, 100u);
   EXPECT_EQ(o.experiment, "erc20_payments");
+  EXPECT_EQ(o.signature_scheme, "ed25519");
   EXPECT_EQ(o.txs_per_block, 1'000'000u);
   EXPECT_EQ(o.batch_sizes, (std::vector<uint32_t>{1, 5, 10}));
   EXPECT_EQ(o.warmup_blocks, 0u);
@@ -210,6 +211,7 @@ TEST(ParseOptions, DefaultsMatchTodaysJob)
   Options d;
   EXPECT_EQ(d.accounts, 100u);
   EXPECT_EQ(d.experiment, "erc20_payments");
+  EXPECT_EQ(d.signature_scheme, "ed25519");
   EXPECT_EQ(d.txs_per_block, 1'000'000u);
   EXPECT_EQ(d.batch_sizes, (std::vector<uint32_t>{1, 5, 10}));
   EXPECT_EQ(d.warmup_blocks, 0u);
@@ -230,7 +232,8 @@ TEST(ParseOptions, BatchSizesList)
 TEST(ParseOptions, EveryFlag)
 {
   Options o = parse({"--roles", "r.json", "--accounts", "7", "--experiment",
-                     "erc20_basic_auth_payments", "--txs-per-block", "4000",
+                     "erc20_basic_auth_payments", "--signature-scheme",
+                     "mldsa65", "--txs-per-block", "4000",
                      "--batch-sizes", "2,3", "--warmup-blocks", "1",
                      "--timed-blocks", "14", "--connections-per-exec", "4",
                      "--coros-per-connection", "8", "--uniquifier-layout",
@@ -238,6 +241,7 @@ TEST(ParseOptions, EveryFlag)
   EXPECT_EQ(o.roles_path, "r.json");
   EXPECT_EQ(o.accounts, 7u);
   EXPECT_EQ(o.experiment, "erc20_basic_auth_payments");
+  EXPECT_EQ(o.signature_scheme, "mldsa65");
   EXPECT_EQ(o.txs_per_block, 4000u);
   EXPECT_EQ(o.batch_sizes, (std::vector<uint32_t>{2, 3}));
   EXPECT_EQ(o.warmup_blocks, 1u);
@@ -284,7 +288,8 @@ TEST(Usage, NamesEveryFlag)
   const std::string u = usage_text("whitney-runner");
   EXPECT_TRUE(u.starts_with("Usage: whitney-runner --roles <path>")) << u;
   for (const char *flag :
-       {"--roles", "--accounts", "--experiment", "--txs-per-block",
+       {"--roles", "--accounts", "--experiment", "--signature-scheme",
+        "--txs-per-block",
         "--batch-sizes", "--warmup-blocks", "--timed-blocks",
         "--connections-per-exec", "--coros-per-connection",
         "--uniquifier-layout", "--json-out", "--help"}) {
@@ -351,6 +356,25 @@ TEST(Validate, RejectsUnknownExperiment)
   o.experiment = "erc721";
   expect_throw_with([&] { validate(o, good_roles()); },
                     "experiment must be one of erc20_payments");
+}
+
+TEST(Validate, SignatureSchemes)
+{
+  Options o = good_options();
+  o.signature_scheme = "mldsa65";
+  EXPECT_NO_THROW(validate(o, good_roles()));
+  o.signature_scheme = "mldsa44";
+  expect_throw_with([&] { validate(o, good_roles()); },
+                    "signature_scheme must be one of ed25519, mldsa65");
+}
+
+TEST(ParseSignatureScheme, Names)
+{
+  EXPECT_EQ(parse_signature_scheme("ed25519"),
+            hogd::CryptographicScheme::Ed25519);
+  EXPECT_EQ(parse_signature_scheme("mldsa65"),
+            hogd::CryptographicScheme::MlDsa65);
+  EXPECT_EQ(parse_signature_scheme("ML-DSA-65"), std::nullopt);
 }
 
 TEST(Validate, RejectsBasicAuthExperiment)

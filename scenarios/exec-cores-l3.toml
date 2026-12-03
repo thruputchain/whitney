@@ -3,7 +3,8 @@
 # The published 100-account curve. See README.md and docs/methodology.md.
 #
 # Before a run, set:
-#   hogd_ref           a hogd tag that has the HOGD_EXTRA_BENCH_DIRS bench hook
+#   hogd_ref           a hogd tag that has the HOGD_EXTRA_BENCH_DIRS bench hook and
+#                      LoadgenRpc::generate_erc20_payments_experiment
 #   availability_zone  a zone that offers r8a.16xlarge:
 #     aws ec2 describe-instance-type-offerings --location-type availability-zone \
 #       --filters Name=instance-type,Values=r8a.16xlarge --region us-west-2

@@ -48,6 +48,39 @@ def test_build_passes_arch(tmp_path, fx, scenario):
     assert build[1:] == ["--hogd-ref", "v0.1.31", "--arch", "znver4", "--out", str(cache)]
 
 
+def test_build_passes_mldsa_native(tmp_path, fx, scenario):
+    s = scenario("signature_scheme='mldsa65'", "mldsa_native=true")
+    cache = tmp_path / "cache"
+    fx.on("--print-key", Reply(stdout=KEY + "\n"))
+    fx.on("--out", Reply(effect=lambda argv: str(make_archive(
+        cache, KEY, build_flags=["-x", "-DHOGD_MLDSA_NATIVE=ON"])) + "\n"))
+    a = ensure_build(s, cache, fx)
+    key_call = fx.calls[fx.find("--print-key")[0]].argv
+    assert key_call[-1] == "--mldsa-native"
+    assert fx.calls[builds(fx)[0]].argv[-1] == "--mldsa-native"
+    assert a.manifest["build_flags"] == ["-x", "-DHOGD_MLDSA_NATIVE=ON"]
+
+
+@pytest.mark.parametrize("flags,native,msg", [
+    (["-x", "-DHOGD_MLDSA_NATIVE=ON"], False,
+     "archive mldsa_native true != scenario mldsa_native false"),
+    (None, True, "archive mldsa_native false != scenario mldsa_native true"),
+])
+def test_archive_mldsa_native_mismatch_rejected(tmp_path, scenario, flags, native, msg):
+    s = scenario("signature_scheme='mldsa65'", f"mldsa_native={str(native).lower()}")
+    path = make_archive(tmp_path, KEY, build_flags=flags)
+    with pytest.raises(ValueError, match=msg):
+        load_archive(path, s)
+
+
+def test_print_key_differs_with_mldsa_native():
+    def key(*extra):
+        return subprocess.run([str(REPO / "build" / "build.sh"), "--print-key", "--hogd-ref",
+                               "v1", *extra], check=True, capture_output=True,
+                              text=True).stdout.strip()
+    assert key() != key("--mldsa-native")
+
+
 def test_cache_key_includes_whitney_source(tmp_path, fx, scenario):
     """The key from the real `build.sh --print-key` decides cache hit or miss (R2)."""
     repo = tmp_path / "repo"

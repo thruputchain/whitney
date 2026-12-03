@@ -213,6 +213,7 @@ def runner_command(s: Scenario, n: int, timeout: int, cores: int | None = None) 
         f"{BIN_DIR}/whitney-runner", "--roles", REMOTE_ROLES,
         "--accounts", str(s.accounts),
         "--experiment", s.experiment,
+        "--signature-scheme", s.signature_scheme,
         "--txs-per-block", str(s.block_txs(n, cores)),
         "--batch-sizes", ",".join(str(b) for b in s.batch_sizes),
         "--warmup-blocks", str(s.warmup_blocks),

@@ -13,6 +13,8 @@ from whitney.proc import Exec
 REPO = Path(__file__).resolve().parents[1]
 BUILD_SH = REPO / "build" / "build.sh"
 PRESIGN_SECONDS = 12 * 3600
+# In the manifest's build_flags when build.sh ran with --mldsa-native.
+MLDSA_NATIVE_FLAG = "-DHOGD_MLDSA_NATIVE=ON"
 
 
 @dataclass(frozen=True)
@@ -30,24 +32,31 @@ def ensure_build(s: Scenario, cache: Path, ex: Exec, *, arch: str = "znver5") ->
     """Return the cached archive for the scenario's hogd_ref, or build it.
 
     build.sh --print-key gives the cache key (hogd_ref, whitney source hash,
-    arch), so Python never re-implements the hash.
+    build flags, arch), so Python never re-implements the hash.
     """
-    key_argv = [str(BUILD_SH), "--print-key", "--hogd-ref", s.hogd_ref, "--arch", arch]
+    key_argv = [str(BUILD_SH), "--print-key", "--hogd-ref", s.hogd_ref, "--arch", arch,
+                *_variant_args(s.mldsa_native)]
     key = ex(key_argv).stdout.strip()
     if not key:
         raise RuntimeError("build.sh --print-key printed no key")
     path = cache / archive_name(key)
     if not (path.is_file() and Path(f"{path}.sha256").is_file()):
         cache.mkdir(parents=True, exist_ok=True)
-        path = run_build(s.hogd_ref, arch, cache, ex)
+        path = run_build(s.hogd_ref, arch, cache, ex, mldsa_native=s.mldsa_native)
         if path.name != archive_name(key):
             raise RuntimeError(f"build.sh wrote {path.name}, expected {archive_name(key)}")
     return load_archive(path, s)
 
 
-def run_build(hogd_ref: str, arch: str, out: Path, ex: Exec) -> Path:
+def _variant_args(mldsa_native: bool) -> list[str]:
+    return ["--mldsa-native"] if mldsa_native else []
+
+
+def run_build(hogd_ref: str, arch: str, out: Path, ex: Exec, *,
+              mldsa_native: bool = False) -> Path:
     """Run build.sh and return the archive path it prints on its last stdout line."""
-    cp = ex([str(BUILD_SH), "--hogd-ref", hogd_ref, "--arch", arch, "--out", str(out)])
+    cp = ex([str(BUILD_SH), "--hogd-ref", hogd_ref, "--arch", arch, "--out", str(out),
+             *_variant_args(mldsa_native)])
     lines = cp.stdout.strip().splitlines()
     if not lines:
         raise RuntimeError("build.sh printed no archive path")
@@ -55,7 +64,8 @@ def run_build(hogd_ref: str, arch: str, out: Path, ex: Exec) -> Path:
 
 
 def load_archive(path: Path, s: Scenario) -> Archive:
-    """Verify an archive against its .sha256 file and the scenario's hogd_ref."""
+    """Verify an archive against its .sha256 file and the scenario's hogd_ref
+    and mldsa_native."""
     sha_file = Path(f"{path}.sha256")
     if not path.is_file():
         raise ValueError(f"no archive at {path}")
@@ -70,6 +80,10 @@ def load_archive(path: Path, s: Scenario) -> Archive:
     if manifest.get("hogd_ref") != s.hogd_ref:
         raise ValueError(
             f"archive hogd_ref {manifest.get('hogd_ref')} != scenario hogd_ref {s.hogd_ref} ({path})")
+    native = MLDSA_NATIVE_FLAG in manifest.get("build_flags", [])
+    if native != s.mldsa_native:
+        raise ValueError(f"archive mldsa_native {str(native).lower()} != scenario "
+                         f"mldsa_native {str(s.mldsa_native).lower()} ({path})")
     return Archive(path=path, sha256=got, manifest=manifest)
 
 

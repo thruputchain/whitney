@@ -24,6 +24,7 @@ TEST(TrialJson, ExactLine)
       .work_tx_hash = "df3f619804a92fdb",
       .accounts = 100,
       .experiment = "erc20_payments",
+      .signature_scheme = "mldsa65",
       .open_ns = 1'500'000,
       .exec_ns = 1'950'000'000,
       .close_ns = 45'000'000,
@@ -33,7 +34,8 @@ TEST(TrialJson, ExactLine)
             R"({"nexec":3,"batch_size":5,"block_index":2,"warmup":false,)"
             R"("txs":1000000,"elapsed_ns":2000000123,"tps":499999.96925,)"
             R"("work_tx_hash":"df3f619804a92fdb","accounts":100,)"
-            R"("experiment":"erc20_payments","open_ns":1500000,)"
+            R"("experiment":"erc20_payments","signature_scheme":"mldsa65",)"
+            R"("open_ns":1500000,)"
             R"("exec_ns":1950000000,"close_ns":45000000,)"
             R"("runner_cpu_ns":20000000000})");
 }
@@ -51,6 +53,7 @@ TEST(TrialJson, WarmupWholeTpsAndEscapes)
       .work_tx_hash = "",
       .accounts = 1,
       .experiment = "a\"b",
+      .signature_scheme = "c\\d",
       .open_ns = 0,
       .exec_ns = 0,
       .close_ns = 0,
@@ -60,6 +63,7 @@ TEST(TrialJson, WarmupWholeTpsAndEscapes)
             R"({"nexec":1,"batch_size":1,"block_index":0,"warmup":true,)"
             R"("txs":4000,"elapsed_ns":1000000000,"tps":4000.0,)"
             R"("work_tx_hash":"","accounts":1,"experiment":"a\"b",)"
+            R"("signature_scheme":"c\\d",)"
             R"("open_ns":0,"exec_ns":0,"close_ns":0,"runner_cpu_ns":0})");
 }
 

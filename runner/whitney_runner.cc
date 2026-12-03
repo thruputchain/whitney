@@ -6,6 +6,7 @@
 // run_block) is the fork's. What differs from multiexec_runner:
 //   - the work txs come from loadgen calls of at most kLoadgenChunkTxs
 //     each (one call of 8M txs crashes the loadgen);
+//   - --signature-scheme mldsa65 has the wallets sign with ML-DSA-65;
 //   - blocks open the event block first, then the executors, and check
 //     every executor's open result (open_block_event_first);
 //   - run_block takes the nominations buffer from its caller. The work
@@ -78,8 +79,10 @@ namespace hogd {
 
 namespace {
 
-// Work txs per loadgen extend_experiment call.
-constexpr size_t kLoadgenChunkTxs = 2'000'000;
+// Work txs per loadgen extend_experiment call. A call returns its txs as one
+// ParallelBatch, which holds at most UINT32_MAX bytes: 500k ML-DSA-65 txs
+// (about 3.6 KB each) are 1.8 GB.
+constexpr size_t kLoadgenChunkTxs = 500'000;
 
 struct BlockValidationQueue {
   struct Batch {
@@ -554,14 +557,7 @@ private:
   std::unique_ptr<bench_db_sched_client_t> db_sched_client_;
 };
 
-ExperimentType
-experiment_type(const std::string &name)
-{
-  if (name != "erc20_payments") {
-    panic("unknown experiment: {}", name); // validate() rejects it first
-  }
-  return ExperimentType::kExperimentTypeERC20Payments;
-}
+
 
 // One batch-size run: fresh daemons and genesis, then warmup_blocks +
 // timed_blocks work blocks. Each block is written to [json_out] (when not
@@ -590,14 +586,20 @@ run_multiexec_bench(const whitney::Roles &roles, const whitney::Options &opts,
   uint64_t current_block_number = 1;
   ConsensusValue prev_value = MockSchedEvent::bench_genesis_tip();
 
-  ExperimentConfig config(experiment_type(opts.experiment));
-  config.erc20_payments() = {
+  if (opts.experiment != "erc20_payments") {
+    panic("unknown experiment: {}", opts.experiment); // validate() rejects it
+  }
+  const ERC20PaymentsConfig config{
       .num_addresses = num_accounts,
       .network_hash = {},
   };
 
+  // validate() accepted the name.
+  const CryptographicScheme scheme =
+      whitney::parse_signature_scheme(opts.signature_scheme).value();
   LoadgenRpc loadgen;
-  auto loadgen_result = loadgen.generate_experiment(config)();
+  auto loadgen_result =
+      loadgen.generate_erc20_payments_experiment(config, scheme)();
   if (loadgen_result.error() != LoadgenRPCError::kLoadgenRPCErrorOK) {
     panic("Failed to generate loadgen experiment");
   }
@@ -633,8 +635,8 @@ run_multiexec_bench(const whitney::Roles &roles, const whitney::Options &opts,
   info("done initialization txs");
 
   // The loadgen returns one call's txs as one ParallelBatch, and a call of
-  // 8M txs crashes while it builds that batch (4M works). Big blocks get
-  // their work txs from several calls of at most kLoadgenChunkTxs each.
+  // 8M Ed25519 txs crashes while it builds that batch (4M works). Big blocks
+  // get their work txs from several calls of at most kLoadgenChunkTxs each.
   SignedTransactionBatch work_txs;
   work_txs.reserve(num_txs_per_block);
   for (size_t done = 0; done < num_txs_per_block;) {
@@ -661,8 +663,10 @@ run_multiexec_bench(const whitney::Roles &roles, const whitney::Options &opts,
   // The same work txs are replayed across every trial, so each must carry a
   // fresh uniquifier (HogDb now rejects a re-consumed one). The signature
   // covers only the inner calldata, not the uniquifier, so we can rewrite it in
-  // place. hog-db keys its replay cache by the tx's root invoked address, the
-  // sender's wallet, so the per-sender layout groups by that address.
+  // place. That holds for both wallets: each checks its owner's signature
+  // (Ed25519 or ML-DSA-65) over the inner calldata. hog-db keys its replay
+  // cache by the tx's root invoked address, the sender's wallet, so the
+  // per-sender layout groups by that address.
   // uniquifier_layout.h has both layouts and the caps they keep under.
   whitney::SenderIds<ContractAddress, SipHash24Hasher> senders;
   std::vector<uint32_t> sender_ids;
@@ -685,6 +689,11 @@ run_multiexec_bench(const whitney::Roles &roles, const whitney::Options &opts,
   std::println("uniquifier_layout={} senders={} heights_per_block={}",
                whitney::layout_name(opts.uniquifier_layout), senders.size(),
                plan.heights_per_block());
+  // The runner sends every work tx to an executor in each block, so
+  // tps × work_tx_bytes / txs is its tx payload send rate (RPC framing and
+  // packet headers not counted).
+  std::println("signature_scheme={} work_tx_bytes={}", opts.signature_scheme,
+               x23::xdr_size(work_txs));
   // One buffer for all work blocks: each block overwrites every entry.
   x23::XdrVec<NondeterministicProposalData> work_nominations(work_txs.size());
   for (size_t i = 0; i < n_blocks; i++) {
@@ -733,6 +742,7 @@ run_multiexec_bench(const whitney::Roles &roles, const whitney::Options &opts,
           .work_tx_hash = work_tx_hash,
           .accounts = num_accounts,
           .experiment = opts.experiment,
+          .signature_scheme = opts.signature_scheme,
           .open_ns = phases.open_ns,
           .exec_ns = phases.exec_ns,
           .close_ns = phases.close_ns,

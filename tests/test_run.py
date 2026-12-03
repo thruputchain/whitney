@@ -120,7 +120,8 @@ def test_runner_command(tmp_path, fx, scenario):
     assert argv[-2] == "ubuntu@203.0.113.10"  # runner public ip
     cmd = argv[-1]
     assert "timeout 600 /opt/whitney/bin/whitney-runner --roles /var/lib/whitney/roles.json" in cmd
-    for part in ("--accounts 10", "--experiment erc20_payments", "--txs-per-block 1000000",
+    for part in ("--accounts 10", "--experiment erc20_payments",
+                 "--signature-scheme ed25519", "--txs-per-block 1000000",
                  "--batch-sizes 1,5,10", "--warmup-blocks 0", "--timed-blocks 5",
                  "--connections-per-exec 10", "--coros-per-connection 100",
                  "--uniquifier-layout per-sender",

@@ -247,6 +247,15 @@ def _aborted(root: Path) -> list[str]:
     return []
 
 
+def _block_size(r: Run) -> str:
+    s = r.scenario
+    if s.txs_per_block_per_core > 0:
+        return f"{s.txs_per_block_per_core} per core"
+    if s.txs_per_block_per_exec > 0:
+        return f"{s.txs_per_block_per_exec} per executor host"
+    return str(s.txs_per_block)
+
+
 def _instance_types(r: Run) -> str:
     s = r.scenario
     roles = (["single"] if s.single_host else
@@ -289,6 +298,9 @@ def _section(name: str, root: Path, runs: list[Run], b: int, no_chart: str | Non
              f"- exec_allocator: {_values(runs, lambda r: r.scenario.exec_allocator)}",
              f"- exec_per_l3: {_values(runs, lambda r: r.scenario.exec_per_l3)}",
              f"- exec_cores: {_values(runs, lambda r: r.scenario.exec_cores)}",
+             f"- signature_scheme: {_values(runs, lambda r: r.scenario.signature_scheme)}",
+             f"- mldsa_native: {_values(runs, lambda r: r.scenario.mldsa_native)}",
+             f"- Block txs: {_values(runs, _block_size)}",
              f"- n_list: {_values(runs, lambda r: r.scenario.n_list)}",
              f"- repetitions: {_values(runs, lambda r: r.scenario.repetitions)}",
              f"- Runs: {ok} ok, {failed + invalid} failed"

@@ -135,12 +135,14 @@ def fake_scp(argv: list[str]) -> None:
         dest.write_text("{}\n")
 
 
-def make_archive(out: Path, key: str, hogd_ref: str = "v0.1.31", arch: str = "znver5") -> Path:
+def make_archive(out: Path, key: str, hogd_ref: str = "v0.1.31", arch: str = "znver5",
+                 build_flags: list[str] | None = None) -> Path:
     """Write whitney-<key>.tar.gz and its .sha256 the way build/package.sh does."""
     out.mkdir(parents=True, exist_ok=True)
     name = f"whitney-{key}"
     manifest = {"hogd_ref": hogd_ref, "hogd_commit": "c0ffee", "arch": arch,
-                "whitney_src_hash": "ab" * 32}
+                "whitney_src_hash": "ab" * 32,
+                "build_flags": build_flags or ["-t", "Release", "-c", "gcc"]}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         data = json.dumps(manifest).encode()

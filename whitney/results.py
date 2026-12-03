@@ -16,10 +16,12 @@ from whitney.cpus import cpuset_size, procs_per_host
 # Runs pool into one summary only if every field here matches, except storage
 # (one series per storage mode). The ebs_* fields must match among ebs runs
 # only: other modes have no EBS data volume. archive_sha256 stands for the
-# build, so it also covers hogd_ref. Not in the key, so free to differ:
+# build, so it also covers hogd_ref; mldsa_native is a build flag too, kept
+# in the key so a mismatch names it. Not in the key, so free to differ:
 # n_list, exec_cores, repetitions, region, availability_zone, ami_id.
 EBS_FIELDS = ("ebs_volume_type", "ebs_volume_size_gib", "ebs_iops", "ebs_throughput_mibps")
 GROUP_FIELDS = ("name", "archive_sha256", "storage", "indexer", "single_host", "experiment",
+                "signature_scheme", "mldsa_native",
                 "accounts", "txs_per_block", "txs_per_block_per_exec",
                 "txs_per_block_per_core", "batch_sizes", "warmup_blocks", "timed_blocks",
                 "connections_per_exec", "coros_per_connection", "uniquifier_layout",
@@ -97,7 +99,7 @@ def load_runs(root: Path) -> list[Run]:
         status = doc.get("status") if isinstance(doc, dict) else None
         if status not in ("ok", "failed"):
             raise ValueError(f"{status_file}: bad status {status!r}")
-        scenario = _load_run_scenario(d / "scenario.resolved.toml")
+        scenario, legacy = _load_run_scenario(d / "scenario.resolved.toml")
         sha_file = d / "archive.sha256"
         sha = sha_file.read_text().strip() if sha_file.is_file() else ""
         n, rep = int(m.group(1)), int(m.group(3))
@@ -115,7 +117,8 @@ def load_runs(root: Path) -> list[Run]:
             trials, reason = _read_trials(d / "trials.jsonl")
             if procs is None:
                 reason = reason or "exec_per_l3 run without an L3 record in exec-setup.json"
-            reason = reason or check_trials(trials, scenario, n, cores, procs or 1)
+            reason = reason or check_trials(trials, scenario, n, cores, procs or 1,
+                                            legacy=legacy)
             if reason:
                 status, error, trials = "invalid", reason, []
         runs.append(Run(d, status, scenario, trials, n, rep, sha, error, cores, procs))
@@ -142,15 +145,27 @@ def l3_size(run_dir: Path) -> int | None:
     return sizes.pop() if len(sizes) == 1 else None
 
 
-def _load_run_scenario(path: Path) -> Scenario:
+# Fields added after runs were published, with the one value every older
+# whitney ran: it could sign only with Ed25519 and built only portable ML-DSA.
+_BACKFILLED = {"signature_scheme": "ed25519", "mldsa_native": False}
+
+
+def _load_run_scenario(path: Path) -> tuple[Scenario, bool]:
     """A run's resolved scenario. whitney writes every field there, so a
     missing one means an older run dir: refused, never read with today's
-    default (which may not be what that run used)."""
+    default (which may not be what that run used). The _BACKFILLED fields
+    are the exception, when all of them are missing: their default is what
+    every older run used. The bool is True for such an older run dir."""
     s = load_scenario(path, [])
-    missing = [f.name for f in fields(Scenario) if f.name not in tomllib.loads(path.read_text())]
+    have = tomllib.loads(path.read_text())
+    missing = [f.name for f in fields(Scenario) if f.name not in have]
+    # All of them or none: they came in one change.
+    legacy = set(_BACKFILLED) <= set(missing)
+    if legacy:
+        missing = [m for m in missing if m not in _BACKFILLED]
     if missing:
         raise ValueError(f"{path}: written by an older whitney, no {', '.join(missing)}")
-    return s
+    return s, legacy
 
 
 def _read_trials(tf: Path) -> tuple[list[dict], str | None]:
@@ -179,13 +194,14 @@ PHASE_KEYS = ("open_ns", "exec_ns", "close_ns", "runner_cpu_ns")
 
 
 def check_trials(trials: list[dict], s: Scenario, n: int, cores: int | None = None,
-                 procs: int = 1) -> str | None:
+                 procs: int = 1, *, legacy: bool = False) -> str | None:
     """Why trials do not match scenario s at N = n (and K = cores, with
     procs hog-execs per executor host), or None if they do.
 
     Each batch size of s needs warmup_blocks + timed_blocks rows, block_index
     0..k-1 in order, the warm-up flag on the first warmup_blocks only, and
-    the scenario's txs, nexec (N × procs), accounts, and experiment. tps must equal
+    the scenario's txs, nexec (N × procs), accounts, experiment, and
+    signature_scheme (Ed25519 when a legacy run's row has none). tps must equal
     txs / elapsed_ns (elapsed_ns is truncated, so a little above is fine).
     The PHASE_KEYS are ints >= 0 and open + exec + close is at most elapsed_ns.
     """
@@ -226,6 +242,12 @@ def check_trials(trials: list[dict], s: Scenario, n: int, cores: int | None = No
                 return f"{where}: accounts {r['accounts']} != {s.accounts}"
             if r["experiment"] != s.experiment:
                 return f"{where}: experiment {r['experiment']} != {s.experiment}"
+            # Runners before --signature-scheme wrote no key (see _BACKFILLED).
+            if "signature_scheme" not in r and not legacy:
+                return f"{where}: no signature_scheme"
+            scheme = r.get("signature_scheme", _BACKFILLED["signature_scheme"])
+            if scheme != s.signature_scheme:
+                return f"{where}: signature_scheme {scheme} != {s.signature_scheme}"
             if not _is_int(r["elapsed_ns"]) or r["elapsed_ns"] <= 0:
                 return f"{where}: elapsed_ns must be > 0"
             tps = r["tps"]

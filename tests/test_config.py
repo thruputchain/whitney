@@ -28,6 +28,7 @@ def test_defaults_match_todays_job(tmp_path):
            (1_000_000, [1, 5, 10], 10, 100, 100, 0, 5)
     assert s.storage == "tmpfs" and s.indexer is False and s.experiment == "erc20_payments"
     assert s.uniquifier_layout == "per-sender"
+    assert (s.signature_scheme, s.mldsa_native) == ("ed25519", False)
     assert (s.exec_cores, s.exec_per_l3, s.exec_allocator) == ([], False, "system")
     assert s.instance_types == {"runner": "r8a.16xlarge", "exec": "r8a.16xlarge",
                                 "db": "r8a.16xlarge", "event": "r8a.16xlarge",
@@ -150,6 +151,9 @@ def test_override_parses_toml_values(tmp_path):
     (["exec_per_l3=true"], "exec_per_l3 requires exec_cores"),
     (["exec_per_l3=true", "single_host=true"], "exec_per_l3 requires single_host = false"),
     (["exec_per_l3=1"], "exec_per_l3 must be bool"),
+    (["signature_scheme='mldsa44'"], "signature_scheme must be one of ed25519, mldsa65"),
+    (["mldsa_native=true"], 'mldsa_native requires signature_scheme = "mldsa65"'),
+    (["mldsa_native=1"], "mldsa_native must be bool"),
 ])
 def test_guards(tmp_path, ov, msg):
     with pytest.raises(ScenarioError, match=re.escape(msg)):
@@ -254,6 +258,14 @@ SHIPPED = {
                              {"runner": "r8a.24xlarge", "exec": "r8a.16xlarge",
                               "db": "r8a.24xlarge", "event": "r8a.24xlarge"}),
 }
+# The signature-scheme comparison: exec-cores-l3 hosts, equal blocks.
+PQ = {"ed25519": ("ed25519", False), "mldsa": ("mldsa65", False),
+      "mldsa-avx2": ("mldsa65", True)}
+for _v in PQ:
+    SHIPPED[f"exec-cores-l3-pq-{_v}"] = SHIPPED["exec-cores-l3"]
+# hog-event refuses a block whose tx bodies and events pass 2 GiB: about
+# 4.5M Ed25519 txs, about 575k ML-DSA-65 txs (3,245 bytes more each).
+MAX_BLOCK_TXS = {"ed25519": 4_500_000, "mldsa65": 575_000}
 
 
 def test_every_shipped_scenario_is_listed():
@@ -272,9 +284,9 @@ def test_shipped_scenario(name):
         (storage, single_host, allocator, per_l3)
     assert {r: s.instance_types[r] for r in types} == types
     assert (s.region, s.availability_zone, s.ami_id) == ("us-west-2", "", "")
-    # The largest block stays under hog-event's 4.5M-tx commit cap.
+    # The largest block stays under hog-event's commit cap.
     n, k = max(s.n_list), max(s.exec_cores) if s.exec_cores else None
-    assert s.block_txs(n, k) <= 4_500_000
+    assert s.block_txs(n, k) <= MAX_BLOCK_TXS[s.signature_scheme]
     if name.startswith("ec2-smoke"):
         assert (s.n_list, s.repetitions, s.batch_sizes) == ([1], 1, [5])
     if single_host:  # fits the 8 vCPUs of m8a.2xlarge
@@ -290,3 +302,17 @@ def test_wide_variant_differs_only_in_accounts(name):
     wide = load_scenario(SCENARIOS / f"{name}-wide.toml", REF)
     assert (s.accounts, wide.name, wide.accounts) == (100, f"{name}-wide", 10000)
     assert replace(wide, name=s.name, accounts=s.accounts) == s
+
+
+@pytest.mark.parametrize("variant", sorted(PQ))
+def test_pq_variants_differ_only_in_signatures(variant):
+    """Same hosts and blocks as each other; exec-cores-l3 but for block size."""
+    base = load_scenario(SCENARIOS / "exec-cores-l3.toml", REF)
+    ed = load_scenario(SCENARIOS / "exec-cores-l3-pq-ed25519.toml", REF)
+    v = load_scenario(SCENARIOS / f"exec-cores-l3-pq-{variant}.toml", REF)
+    scheme, native = PQ[variant]
+    assert (v.name, v.signature_scheme, v.mldsa_native) == \
+        (f"exec-cores-l3-pq-{variant}", scheme, native)
+    assert replace(v, name=ed.name, signature_scheme="ed25519", mldsa_native=False) == ed
+    assert replace(ed, name=base.name, txs_per_block_per_core=base.txs_per_block_per_core) \
+        == base

@@ -2,8 +2,8 @@
 # Build hogd at a ref with whitney-runner, then package the archive.
 #
 # usage:
-#   build/build.sh --hogd-ref <tag|commit> --out <dir> [--hogd-src <path>] [--arch znver5|znver4] [--test]
-#   build/build.sh --hogd-ref <tag|commit> --print-key [--arch znver5|znver4]
+#   build/build.sh --hogd-ref <tag|commit> --out <dir> [--hogd-src <path>] [--arch znver5|znver4] [--mldsa-native] [--test]
+#   build/build.sh --hogd-ref <tag|commit> --print-key [--arch znver5|znver4] [--mldsa-native]
 #
 # Output: <out>/whitney-<key>.tar.gz and <out>/whitney-<key>.tar.gz.sha256.
 # stdout carries only the archive path; logs go to stderr. <out> must not be
@@ -12,6 +12,10 @@
 # --test also builds whitney_runner_test and runs it in the toolchain
 # container. The build fails if a test fails or no test ran. Run --test only
 # on a CPU that supports --arch (a Zen 4 host cannot run znver5 code).
+#
+# --mldsa-native builds hogd with HOGD_MLDSA_NATIVE=ON: ML-DSA verification
+# uses mldsa-native's AVX2 backends, not the portable C that hogd ships. It
+# is a build flag, so it is in the key.
 #
 # Key: <hogd_ref>-<whitney_src_hash[:12]>-<arch>, for example
 #   v0.1.32-0123456789ab-znver5
@@ -22,7 +26,7 @@
 # (sorted, C locale), "<path>\0<sha256 of file content>\n" ("deleted" in
 # place of the content hash for a tracked file that is gone), then one
 # record per hogd build flag, "flag\0<flag>\n". A change to any runner or
-# build file, or to --arch, changes the key.
+# build file, or to --arch or --mldsa-native, changes the key.
 #
 # Without --hogd-src, hogd is cloned to <out>/src/hogd-<ref> from
 # $WHITNEY_HOGD_REPO (default git@github.com:thruputchain/hogd.git). Set
@@ -39,7 +43,7 @@ TARGETS=(control_server control_cli hog-exec hog-db hog-event hog-indexer whitne
 DEFAULT_HOGD_REPO=git@github.com:thruputchain/hogd.git
 
 usage() {
-  sed -n '4,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 die() {
@@ -60,6 +64,7 @@ hogd_ref=
 out=
 hogd_src=
 arch=znver5
+mldsa_native=0
 print_key=0
 run_test=0
 while [[ $# -gt 0 ]]; do
@@ -68,6 +73,7 @@ while [[ $# -gt 0 ]]; do
   --out) out="${2:?}"; shift 2 ;;
   --hogd-src) hogd_src="${2:?}"; shift 2 ;;
   --arch) arch="${2:?}"; shift 2 ;;
+  --mldsa-native) mldsa_native=1; shift ;;
   --print-key) print_key=1; shift ;;
   --test) run_test=1; shift ;;
   -h | --help) usage ;;
@@ -86,6 +92,12 @@ BUILD_FLAGS=(-t Release -c gcc
   -x -DBUILD_BENCHMARKS=ON
   -x "-DBUILD_ARCHITECTURE=$arch" -x "-DRUST_BUILD_CPU=$arch"
   -x -DHOGD_EXTRA_BENCH_DIRS=/whitney/runner)
+# Always set: CMake keeps a -D from an earlier configure of the build dir.
+if [[ "$mldsa_native" == 1 ]]; then
+  BUILD_FLAGS+=(-x -DHOGD_MLDSA_NATIVE=ON)
+else
+  BUILD_FLAGS+=(-x -DHOGD_MLDSA_NATIVE=OFF)
+fi
 
 whitney_src_hash() {
   local path
@@ -190,6 +202,13 @@ else
 fi
 grep -q HOGD_EXTRA_BENCH_DIRS "$src/hogd/hog_exec/bench/CMakeLists.txt" ||
   die "hogd@$hogd_ref has no HOGD_EXTRA_BENCH_DIRS hook"
+# whitney-runner picks the wallets' signature scheme with this loadgen call.
+grep -q generate_erc20_payments_experiment "$src/hogd/loadgen/loadgen_server.h" ||
+  die "hogd@$hogd_ref has no LoadgenRpc::generate_erc20_payments_experiment"
+# CMake only warns on an unknown -D, so an older hogd would build portable.
+if [[ "$mldsa_native" == 1 ]] && ! grep -q "option(HOGD_MLDSA_NATIVE" "$src/hogd/crypto/CMakeLists.txt"; then
+  die "hogd@$hogd_ref has no HOGD_MLDSA_NATIVE option"
+fi
 [[ -z "$(git -C "$src" status --porcelain)" ]] ||
   die "hogd checkout $src is not clean before the build"
 
@@ -207,7 +226,12 @@ docker build --provenance=false -t "$image" -f "$src/.devcontainer/Dockerfile" "
 image_digest="$(docker image inspect --format '{{.Id}}' "$image")"
 
 # 3. fetch + build inside the image. The build dir is gitignored (build/**).
+# One dir per variant: CMake keeps a -D from an earlier configure, so a
+# portable build in a native build's dir would build native code.
 build_rel="build/whitney-$arch"
+if [[ "$mldsa_native" == 1 ]]; then
+  build_rel="$build_rel-mldsa-native"
+fi
 cache="$out/toolcache"
 mkdir -p "$cache/ccache" "$cache/cargo-registry" "$cache/cargo-git"
 targets=("${TARGETS[@]}")

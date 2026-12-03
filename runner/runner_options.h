@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "types.hh"
 #include "uniquifier_layout.h"
 
 namespace whitney {
@@ -39,6 +40,9 @@ struct Options {
   std::string roles_path;
   uint32_t accounts = 100;
   std::string experiment = "erc20_payments";
+  // How the loadgen wallets sign the work txs: ed25519 or mldsa65 (ML-DSA-65,
+  // verified in the wallet contract).
+  std::string signature_scheme = "ed25519";
   uint32_t txs_per_block = 1'000'000;
   std::vector<uint32_t> batch_sizes{1, 5, 10};
   uint32_t warmup_blocks = 0;
@@ -57,6 +61,7 @@ Roles parse_roles_json(std::string_view json);
 
 // parse_options parses argv. Flags take a separate value:
 //   --roles <path> (required) --accounts <n> --experiment <name>
+//   --signature-scheme ed25519|mldsa65
 //   --txs-per-block <n> --batch-sizes <n,n,...> --warmup-blocks <n>
 //   --timed-blocks <n> --connections-per-exec <n>
 //   --coros-per-connection <n> --uniquifier-layout per-sender|global
@@ -71,14 +76,19 @@ Options parse_options(int argc, char **argv);
 std::string usage_text(std::string_view prog);
 
 // validate enforces the scenario guards (the same checks and messages as
-// whitney/config.py): a supported experiment, block size, distinct batch
-// sizes, accounts >= 2, nonzero
+// whitney/config.py): a supported experiment and signature scheme, block
+// size, distinct batch sizes, accounts >= 2, nonzero
 // connections_per_exec and coros_per_connection, at least one exec and an
 // absolute bin_dir. It throws std::invalid_argument on the first failed
 // guard. Every metrics_port must differ from the other metrics and control
 // ports on its host. The replay-cache budget needs the generated work txs, so the runner
 // checks it later, with check_replay_budget.
 void validate(const Options &options, const Roles &roles);
+
+// parse_signature_scheme returns the scheme --signature-scheme names
+// (ed25519 or mldsa65), or nullopt for any other name.
+std::optional<hogd::CryptographicScheme>
+parse_signature_scheme(std::string_view name);
 
 // with_metrics_port returns args plus "--metrics-port <role.metrics_port>".
 // The runner passes it to every daemon it starts; hogd binds the metrics
