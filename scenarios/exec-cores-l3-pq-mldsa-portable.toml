@@ -1,31 +1,34 @@
-# Core scaling on one executor host: hog-exec limited to K = 1, 2, 4, ..., 64
+# Core scaling on one executor host: hog-exec limited to K = 8, 32 and 64
 # cores, one hog-exec per L3 cache domain (K > 8 runs K / 8 hog-execs).
-# exec-cores-l3-pq-mldsa with hogd built with HOGD_MLDSA_NATIVE: ML-DSA
-# verification uses mldsa-native's AVX2 backends, which hogd does not ship.
+# exec-cores-l3-pq-mldsa with hogd built with HOGD_MLDSA_NATIVE=OFF: ML-DSA
+# verification uses mldsa-native's portable C code, as hogd's x86-64-v2
+# release runs it. Three points only: they show the portable cost against the
+# AVX2 build's full curve.
 # See docs/methodology.md, Signature schemes.
 #
 # Before a run, set:
 #   hogd_ref           a hogd tag that has the HOGD_EXTRA_BENCH_DIRS bench hook,
-#                      the simple_wallet_mldsa contract and HOGD_MLDSA_NATIVE,
-#                      and LoadgenRpc::generate_erc20_payments_experiment
+#                      the simple_wallet_mldsa contract,
+#                      LoadgenRpc::generate_erc20_payments_experiment
+#                      and the HOGD_MLDSA_NATIVE option
 #   availability_zone  a zone that offers r8a.16xlarge:
 #     aws ec2 describe-instance-type-offerings --location-type availability-zone \
 #       --filters Name=instance-type,Values=r8a.16xlarge --region us-west-2
 #   ami_id             the Canonical Ubuntu 26.04 AMI ID for the region
-name = "exec-cores-l3-pq-mldsa-avx2"
+name = "exec-cores-l3-pq-mldsa-portable"
 hogd_ref = "SET-ME"
 region = "us-west-2"
 availability_zone = ""
 ami_id = ""
 
 n_list = [1]
-exec_cores = [1, 2, 4, 8, 16, 32, 64]
+exec_cores = [8, 32, 64]
 exec_per_l3 = true
 # jemalloc preloaded into hog-exec (see docs/methodology.md, Allocator).
 exec_allocator = "jemalloc"
 accounts = 100
 signature_scheme = "mldsa65"
-mldsa_native = true
+mldsa_portable = true
 
 warmup_blocks = 1
 timed_blocks = 10

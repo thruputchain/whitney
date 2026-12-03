@@ -43,7 +43,7 @@ Each run dir gets `aws.json` with the mode and the caller, without the account I
 
 The files in `scenarios/` are the published scenarios, the signature-scheme comparison (`-pq-`), and two smoke tests. Before you use one, set three values in a copy, or with `--set`:
 
-- `hogd_ref`: the `hogd` tag to build. The files ship with `hogd_ref = "SET-ME"`, and Whitney refuses to run until you change it. The tag must have the `HOGD_EXTRA_BENCH_DIRS` CMake hook in `hogd/hog_exec/bench/CMakeLists.txt`, which builds `whitney-runner` inside the `hogd` tree, daemons that accept `--metrics-port`, and `LoadgenRpc::generate_erc20_payments_experiment`, which `whitney-runner` uses to pick the signature scheme. Without the hook or that call, the build stops before any EC2 spend. To rebuild an older published `hogd_ref`, use the Whitney revision that published it. With `--archive`, `hogd_ref` must match the ref in the archive's manifest.
+- `hogd_ref`: the `hogd` tag to build. The files ship with `hogd_ref = "SET-ME"`, and Whitney refuses to run until you change it. The tag must have the `HOGD_EXTRA_BENCH_DIRS` CMake hook in `hogd/hog_exec/bench/CMakeLists.txt`, which builds `whitney-runner` inside the `hogd` tree, daemons that accept `--metrics-port`, `LoadgenRpc::generate_erc20_payments_experiment`, which `whitney-runner` uses to pick the signature scheme, and the `HOGD_MLDSA_NATIVE` CMake option. Without one of these, the build stops before any EC2 spend. To rebuild an older published `hogd_ref`, use the Whitney revision that published it. With `--archive`, `hogd_ref` must match the ref in the archive's manifest.
 - `availability_zone`: a zone that offers every instance type of the scenario. List the zones with:
 
   ```sh
@@ -59,12 +59,12 @@ The files in `scenarios/` are the published scenarios, the signature-scheme comp
 | `exec-scaling-l3` | N = 1 to 8 executor hosts, all 64 cores of each (8 `hog-exec`s of 8 cores). 100 accounts, 4,000,000 txs per block. Executor hosts `r8a.16xlarge`; runner, db, and event `r8a.24xlarge`. |
 | `exec-cores-l3-wide`, `exec-scaling-l3-wide` | The same with 10,000 accounts. |
 | `exec-cores-l3-pq-ed25519` | `exec-cores-l3` with 7,500 txs per core per block: the Ed25519 baseline of the signature-scheme comparison. |
-| `exec-cores-l3-pq-mldsa` | The same with ML-DSA-65 wallets (`signature_scheme = "mldsa65"`), portable verification as `hogd` ships it, at K = 8, 32 and 64 only. |
-| `exec-cores-l3-pq-mldsa-avx2` | The same with AVX2 verification (`mldsa_native = true`). |
+| `exec-cores-l3-pq-mldsa` | The same with ML-DSA-65 wallets (`signature_scheme = "mldsa65"`), with AVX2 verification as `hogd`'s `znver5` release runs it. |
+| `exec-cores-l3-pq-mldsa-portable` | The same with portable verification (`mldsa_portable = true`), as `hogd`'s `x86-64-v2` release runs it, at K = 8, 32 and 64 only. |
 | `ec2-smoke-single` | Smoke test: every role on one `m8a.2xlarge`, tiny workload. |
 | `ec2-smoke-multi` | Smoke test: every host `r8a.large`, `ebs` storage with a 20 GiB gp3 volume, tiny workload. |
 
-The `-pq-` scenarios are not published yet. For 10,000 accounts, add `--set accounts=10000 --set 'name="<scenario>-wide"'`. The `hogd_ref` of an ML-DSA scenario must have the `simple_wallet_mldsa` contract, and for `-pq-mldsa-avx2` the `HOGD_MLDSA_NATIVE` CMake option. Without the option, the build stops before any EC2 spend. Keep ML-DSA blocks under about 575,000 txs ([methodology](methodology.md#signature-schemes)).
+The `-pq-` scenarios are not published yet. For 10,000 accounts, add `--set accounts=10000 --set 'name="<scenario>-wide"'`. The `hogd_ref` of an ML-DSA scenario must have the `simple_wallet_mldsa` contract. Keep ML-DSA blocks under about 575,000 txs ([methodology](methodology.md#signature-schemes)).
 
 All published scenarios use tmpfs, batch size 5, 1 warm-up and 10 timed blocks, 3 repetitions, and jemalloc in `hog-exec`. Any key can be changed with `--set key=value`, for example `--set 'accounts=1000'`. The resolved scenario is saved in each run dir.
 
@@ -84,7 +84,7 @@ All published scenarios use tmpfs, batch size 5, 1 warm-up and 10 timed blocks, 
 | `warmup_blocks`, `timed_blocks` | `0`, `5` | Blocks per batch-size run. |
 | `connections_per_exec`, `coros_per_connection` | `10`, `100` | Runner connections per executor and coroutines per connection. |
 | `signature_scheme` | `"ed25519"` | How the wallets sign the work txs: `"ed25519"` or `"mldsa65"`. See the [methodology](methodology.md#signature-schemes). |
-| `mldsa_native` | `false` | Build `hogd` with `HOGD_MLDSA_NATIVE`: ML-DSA verification with AVX2, which `hogd` does not ship. It needs `signature_scheme = "mldsa65"`. |
+| `mldsa_portable` | `false` | Build `hogd` with `HOGD_MLDSA_NATIVE=OFF`: ML-DSA verification with the portable C code, not AVX2. It needs `signature_scheme = "mldsa65"`. |
 | `uniquifier_layout` | `"per-sender"` | How the runner gives txs fresh uniquifiers. `"global"` is the original runner's layout; use it only to compare with it. See the [methodology](methodology.md#workload). |
 | `indexer` | `false` | Run `hog-indexer` on a fourth support host. |
 | `storage` | `"tmpfs"` | Where db, event, and indexer keep their data. See [Storage](#storage). |
@@ -121,7 +121,7 @@ Whitney and OpenTofu check these AWS limits before the cluster starts. The volum
 uv run whitney build --hogd-ref <tag> --out .whitney-cache
 ```
 
-This builds `hogd` and `whitney-runner` from source at the ref, inside the `hogd` toolchain container, with the release `znver5` flags. `--arch znver4` builds for local tests on a Zen 4 machine. `--mldsa-native` builds the variant for `mldsa_native = true` scenarios. The archive and its `.sha256` go to `--out`. `run` and `sweep` build on their own when no archive exists.
+This builds `hogd` and `whitney-runner` from source at the ref, inside the `hogd` toolchain container, with the release `znver5` flags. `--arch znver4` builds for local tests on a Zen 4 machine. `--mldsa-portable` builds the variant for `mldsa_portable = true` scenarios. The archive and its `.sha256` go to `--out`. `run` and `sweep` build on their own when no archive exists.
 
 ### Run
 

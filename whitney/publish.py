@@ -299,7 +299,7 @@ def _section(name: str, root: Path, runs: list[Run], b: int, no_chart: str | Non
              f"- exec_per_l3: {_values(runs, lambda r: r.scenario.exec_per_l3)}",
              f"- exec_cores: {_values(runs, lambda r: r.scenario.exec_cores)}",
              f"- signature_scheme: {_values(runs, lambda r: r.scenario.signature_scheme)}",
-             f"- mldsa_native: {_values(runs, lambda r: r.scenario.mldsa_native)}",
+             f"- mldsa_portable: {_values(runs, lambda r: r.scenario.mldsa_portable)}",
              f"- Block txs: {_values(runs, _block_size)}",
              f"- n_list: {_values(runs, lambda r: r.scenario.n_list)}",
              f"- repetitions: {_values(runs, lambda r: r.scenario.repetitions)}",

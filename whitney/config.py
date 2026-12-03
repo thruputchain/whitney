@@ -87,9 +87,10 @@ class Scenario:
     instance_types: dict[str, str] = field(default_factory=_default_instance_types)
     experiment: Literal["erc20_payments"] = "erc20_payments"
     signature_scheme: Literal["ed25519", "mldsa65"] = "ed25519"
-    # Build hogd with HOGD_MLDSA_NATIVE: ML-DSA verification uses
-    # mldsa-native's x86_64 AVX2 backends, not the portable C that hogd ships.
-    mldsa_native: bool = False
+    # Build hogd with HOGD_MLDSA_NATIVE=OFF: ML-DSA verification uses
+    # mldsa-native's portable C code, as hogd's x86-64-v2 release does, not
+    # the AVX2 backends of its znver5 release.
+    mldsa_portable: bool = False
     accounts: int = 100
     txs_per_block: int = 1_000_000
     # > 0: each block has txs_per_block_per_exec × N txs, so block time stays
@@ -159,7 +160,7 @@ _FIELD_TYPES: dict[str, Any] = {
     "name": str, "hogd_ref": str, "region": str, "availability_zone": str,
     "ami_id": str, "storage": str, "experiment": str, "uniquifier_layout": str,
     "exec_allocator": str, "signature_scheme": str,
-    "indexer": bool, "single_host": bool, "exec_per_l3": bool, "mldsa_native": bool,
+    "indexer": bool, "single_host": bool, "exec_per_l3": bool, "mldsa_portable": bool,
     "accounts": int, "txs_per_block": int, "txs_per_block_per_exec": int,
     "txs_per_block_per_core": int, "warmup_blocks": int,
     "timed_blocks": int, "connections_per_exec": int,
@@ -306,8 +307,8 @@ def _validate(s: Scenario) -> None:
         raise ScenarioError(f"experiment must be one of {', '.join(EXPERIMENTS)}")
     if s.signature_scheme not in SIGNATURE_SCHEMES:
         raise ScenarioError(f"signature_scheme must be one of {', '.join(SIGNATURE_SCHEMES)}")
-    if s.mldsa_native and s.signature_scheme != "mldsa65":
-        raise ScenarioError('mldsa_native requires signature_scheme = "mldsa65"')
+    if s.mldsa_portable and s.signature_scheme != "mldsa65":
+        raise ScenarioError('mldsa_portable requires signature_scheme = "mldsa65"')
     for key in UINT32_FIELDS:
         if getattr(s, key) > UINT32_MAX:
             raise ScenarioError(f"{key} must be <= {UINT32_MAX}")

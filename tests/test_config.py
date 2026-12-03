@@ -28,7 +28,7 @@ def test_defaults_match_todays_job(tmp_path):
            (1_000_000, [1, 5, 10], 10, 100, 100, 0, 5)
     assert s.storage == "tmpfs" and s.indexer is False and s.experiment == "erc20_payments"
     assert s.uniquifier_layout == "per-sender"
-    assert (s.signature_scheme, s.mldsa_native) == ("ed25519", False)
+    assert (s.signature_scheme, s.mldsa_portable) == ("ed25519", False)
     assert (s.exec_cores, s.exec_per_l3, s.exec_allocator) == ([], False, "system")
     assert s.instance_types == {"runner": "r8a.16xlarge", "exec": "r8a.16xlarge",
                                 "db": "r8a.16xlarge", "event": "r8a.16xlarge",
@@ -152,8 +152,8 @@ def test_override_parses_toml_values(tmp_path):
     (["exec_per_l3=true", "single_host=true"], "exec_per_l3 requires single_host = false"),
     (["exec_per_l3=1"], "exec_per_l3 must be bool"),
     (["signature_scheme='mldsa44'"], "signature_scheme must be one of ed25519, mldsa65"),
-    (["mldsa_native=true"], 'mldsa_native requires signature_scheme = "mldsa65"'),
-    (["mldsa_native=1"], "mldsa_native must be bool"),
+    (["mldsa_portable=true"], 'mldsa_portable requires signature_scheme = "mldsa65"'),
+    (["mldsa_portable=1"], "mldsa_portable must be bool"),
 ])
 def test_guards(tmp_path, ov, msg):
     with pytest.raises(ScenarioError, match=re.escape(msg)):
@@ -260,7 +260,7 @@ SHIPPED = {
 }
 # The signature-scheme comparison: exec-cores-l3 hosts, equal blocks.
 PQ = {"ed25519": ("ed25519", False), "mldsa": ("mldsa65", False),
-      "mldsa-avx2": ("mldsa65", True)}
+      "mldsa-portable": ("mldsa65", True)}
 for _v in PQ:
     SHIPPED[f"exec-cores-l3-pq-{_v}"] = SHIPPED["exec-cores-l3"]
 # hog-event refuses a block whose tx bodies and events pass 2 GiB: about
@@ -313,11 +313,11 @@ def test_pq_variants_differ_only_in_signatures(variant):
     base = load_scenario(SCENARIOS / "exec-cores-l3.toml", REF)
     ed = load_scenario(SCENARIOS / "exec-cores-l3-pq-ed25519.toml", REF)
     v = load_scenario(SCENARIOS / f"exec-cores-l3-pq-{variant}.toml", REF)
-    scheme, native = PQ[variant]
-    assert (v.name, v.signature_scheme, v.mldsa_native) == \
-        (f"exec-cores-l3-pq-{variant}", scheme, native)
+    scheme, portable = PQ[variant]
+    assert (v.name, v.signature_scheme, v.mldsa_portable) == \
+        (f"exec-cores-l3-pq-{variant}", scheme, portable)
     assert set(v.exec_cores) <= set(ed.exec_cores)
-    assert replace(v, name=ed.name, signature_scheme="ed25519", mldsa_native=False,
+    assert replace(v, name=ed.name, signature_scheme="ed25519", mldsa_portable=False,
                    exec_cores=ed.exec_cores) == ed
     assert replace(ed, name=base.name, txs_per_block_per_core=base.txs_per_block_per_core) \
         == base

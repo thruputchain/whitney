@@ -83,11 +83,11 @@ def test_main_build(fx, capsys):
     assert capsys.readouterr().out == "/out/whitney-v1-abc-znver5.tar.gz\n"
 
 
-def test_main_build_mldsa_native(fx):
+def test_main_build_mldsa_portable(fx):
     fx.on("build.sh", Reply(stdout="/out/whitney-v1-abc-znver5.tar.gz\n"))
-    assert main(["build", "--hogd-ref", "v1", "--out", "/out", "--mldsa-native"], ex=fx) == 0
+    assert main(["build", "--hogd-ref", "v1", "--out", "/out", "--mldsa-portable"], ex=fx) == 0
     assert fx.calls[0].argv[1:] == ["--hogd-ref", "v1", "--arch", "znver5", "--out", "/out",
-                                    "--mldsa-native"]
+                                    "--mldsa-portable"]
 
 
 def test_main_build_failure(fx, capsys):

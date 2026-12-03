@@ -131,8 +131,8 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("build", help="build hogd binaries", allow_abbrev=False)
     b.add_argument("--hogd-ref", required=True)
     b.add_argument("--arch", choices=["znver5", "znver4"], default="znver5")
-    b.add_argument("--mldsa-native", action="store_true",
-                   help="verify ML-DSA with mldsa-native's AVX2 backends (HOGD_MLDSA_NATIVE)")
+    b.add_argument("--mldsa-portable", action="store_true",
+                   help="verify ML-DSA with mldsa-native's portable C code (HOGD_MLDSA_NATIVE=OFF)")
     b.add_argument("--out", default=".whitney-cache")
 
     r = sub.add_parser("run", help="run one scenario at one executor count", allow_abbrev=False)
@@ -279,7 +279,7 @@ def _build(args: argparse.Namespace, ex: Exec) -> int:
     from whitney.build import run_build
     try:
         path = run_build(args.hogd_ref, args.arch, Path(args.out), ex,
-                         mldsa_native=args.mldsa_native)
+                         mldsa_portable=args.mldsa_portable)
     except (CommandError, RuntimeError, OSError) as e:
         print(f"whitney: build failed: {redact(str(e))}", file=sys.stderr)
         return 1

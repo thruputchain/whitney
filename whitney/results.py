@@ -16,12 +16,12 @@ from whitney.cpus import cpuset_size, procs_per_host
 # Runs pool into one summary only if every field here matches, except storage
 # (one series per storage mode). The ebs_* fields must match among ebs runs
 # only: other modes have no EBS data volume. archive_sha256 stands for the
-# build, so it also covers hogd_ref; mldsa_native is a build flag too, kept
+# build, so it also covers hogd_ref; mldsa_portable is a build flag too, kept
 # in the key so a mismatch names it. Not in the key, so free to differ:
 # n_list, exec_cores, repetitions, region, availability_zone, ami_id.
 EBS_FIELDS = ("ebs_volume_type", "ebs_volume_size_gib", "ebs_iops", "ebs_throughput_mibps")
 GROUP_FIELDS = ("name", "archive_sha256", "storage", "indexer", "single_host", "experiment",
-                "signature_scheme", "mldsa_native",
+                "signature_scheme", "mldsa_portable",
                 "accounts", "txs_per_block", "txs_per_block_per_exec",
                 "txs_per_block_per_core", "batch_sizes", "warmup_blocks", "timed_blocks",
                 "connections_per_exec", "coros_per_connection", "uniquifier_layout",
@@ -145,9 +145,10 @@ def l3_size(run_dir: Path) -> int | None:
     return sizes.pop() if len(sizes) == 1 else None
 
 
-# Fields added after runs were published, with the one value every older
-# whitney ran: it could sign only with Ed25519 and built only portable ML-DSA.
-_BACKFILLED = {"signature_scheme": "ed25519", "mldsa_native": False}
+# Fields added after runs were published, with the values older runs get:
+# every older whitney signed with Ed25519, so ML-DSA's build did not matter,
+# and mldsa_portable takes its default.
+_BACKFILLED = {"signature_scheme": "ed25519", "mldsa_portable": False}
 
 
 def _load_run_scenario(path: Path) -> tuple[Scenario, bool]:

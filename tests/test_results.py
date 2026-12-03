@@ -77,26 +77,26 @@ def test_older_run_dir_is_refused(tmp_path):
 
 
 def test_older_run_dir_without_backfilled_fields_is_read(tmp_path):
-    """signature_scheme and mldsa_native came later, and every older run
-    used Ed25519 and portable ML-DSA: those runs read with those values."""
+    """signature_scheme and mldsa_portable came later, and every older run
+    used Ed25519: those runs read as Ed25519 with the default build."""
     d = write_run(tmp_path, "20261021-1000-x-v1-n1-r1", scenario(tmp_path), tps=1)
     toml = d / "scenario.resolved.toml"
     toml.write_text("".join(x for x in toml.read_text().splitlines(True)
-                            if not x.startswith(("signature_scheme", "mldsa_native"))))
+                            if not x.startswith(("signature_scheme", "mldsa_portable"))))
     _edit_trials(d, lambda rows: [{k: v for k, v in r.items() if k != "signature_scheme"}
                                   for r in rows])
     [r] = load_runs(tmp_path)
     assert r.status == "ok"
-    assert (r.scenario.signature_scheme, r.scenario.mldsa_native) == ("ed25519", False)
+    assert (r.scenario.signature_scheme, r.scenario.mldsa_portable) == ("ed25519", False)
 
 
 def test_run_dir_missing_one_backfilled_field_is_refused(tmp_path):
-    s = scenario(tmp_path, signature_scheme="mldsa65", mldsa_native=True)
+    s = scenario(tmp_path, signature_scheme="mldsa65", mldsa_portable=True)
     d = write_run(tmp_path, "20261021-1000-x-v1-n1-r1", s, tps=1)
     toml = d / "scenario.resolved.toml"
     toml.write_text("".join(x for x in toml.read_text().splitlines(True)
-                            if not x.startswith("mldsa_native")))
-    with pytest.raises(ValueError, match="written by an older whitney, no mldsa_native"):
+                            if not x.startswith("mldsa_portable")))
+    with pytest.raises(ValueError, match="written by an older whitney, no mldsa_portable"):
         load_runs(tmp_path)
 
 
