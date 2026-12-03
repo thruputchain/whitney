@@ -53,7 +53,7 @@ The files in `scenarios/` are the published scenarios, the signature-scheme comp
 | `exec-scaling-l3` | N = 1 to 8 executor hosts, all 64 cores of each (8 `hog-exec`s of 8 cores). 100 accounts, 4,000,000 txs per block. Executor hosts `r8a.16xlarge`; runner, db, and event `r8a.24xlarge`. |
 | `exec-cores-l3-wide`, `exec-scaling-l3-wide` | The same with 10,000 accounts. |
 | `exec-cores-l3-pq-ed25519` | `exec-cores-l3` with 7,500 txs per core per block: the Ed25519 baseline of the signature-scheme comparison. |
-| `exec-cores-l3-pq-mldsa` | The same with ML-DSA-65 wallets (`signature_scheme = "mldsa65"`), portable verification as `hogd` ships it. |
+| `exec-cores-l3-pq-mldsa` | The same with ML-DSA-65 wallets (`signature_scheme = "mldsa65"`), portable verification as `hogd` ships it, at K = 8, 32 and 64 only. |
 | `exec-cores-l3-pq-mldsa-avx2` | The same with AVX2 verification (`mldsa_native = true`). |
 | `ec2-smoke-single` | Smoke test: every role on one `m8a.2xlarge`, tiny workload. |
 | `ec2-smoke-multi` | Smoke test: every host `r8a.large`, `ebs` storage with a 20 GiB gp3 volume, tiny workload. |

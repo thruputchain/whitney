@@ -1,8 +1,9 @@
-# Core scaling on one executor host: hog-exec limited to K = 1, 2, 4, ..., 64
+# Core scaling on one executor host: hog-exec limited to K = 8, 32 and 64
 # cores, one hog-exec per L3 cache domain (K > 8 runs K / 8 hog-execs).
 # exec-cores-l3-pq-ed25519 with ML-DSA-65 wallets: each tx's signature is
 # checked in the wallet contract with hogd's portable ML-DSA code, as
-# validators run it.
+# validators run it. Three points only: run 1 reports the AVX2 build's full
+# curve, and these show the portable cost against it.
 # See docs/methodology.md, Signature schemes.
 #
 # Before a run, set:
@@ -20,7 +21,7 @@ availability_zone = ""
 ami_id = ""
 
 n_list = [1]
-exec_cores = [1, 2, 4, 8, 16, 32, 64]
+exec_cores = [8, 32, 64]
 exec_per_l3 = true
 # jemalloc preloaded into hog-exec (see docs/methodology.md, Allocator).
 exec_allocator = "jemalloc"

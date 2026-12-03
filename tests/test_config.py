@@ -306,13 +306,18 @@ def test_wide_variant_differs_only_in_accounts(name):
 
 @pytest.mark.parametrize("variant", sorted(PQ))
 def test_pq_variants_differ_only_in_signatures(variant):
-    """Same hosts and blocks as each other; exec-cores-l3 but for block size."""
+    """Same hosts and blocks as each other; exec-cores-l3 but for block size.
+
+    Portable ML-DSA runs only some of the core counts.
+    """
     base = load_scenario(SCENARIOS / "exec-cores-l3.toml", REF)
     ed = load_scenario(SCENARIOS / "exec-cores-l3-pq-ed25519.toml", REF)
     v = load_scenario(SCENARIOS / f"exec-cores-l3-pq-{variant}.toml", REF)
     scheme, native = PQ[variant]
     assert (v.name, v.signature_scheme, v.mldsa_native) == \
         (f"exec-cores-l3-pq-{variant}", scheme, native)
-    assert replace(v, name=ed.name, signature_scheme="ed25519", mldsa_native=False) == ed
+    assert set(v.exec_cores) <= set(ed.exec_cores)
+    assert replace(v, name=ed.name, signature_scheme="ed25519", mldsa_native=False,
+                   exec_cores=ed.exec_cores) == ed
     assert replace(ed, name=base.name, txs_per_block_per_core=base.txs_per_block_per_core) \
         == base
