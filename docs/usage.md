@@ -2,7 +2,13 @@
 
 This is the reference for running Whitney. For what the numbers mean, read [methodology.md](methodology.md).
 
-All commands run from the repo root through `uv run`.
+All commands run from the repo root through `uv run`. Without uv, use a plain venv and drop the `uv run` prefix:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e .
+. .venv/bin/activate
+```
 
 ## Prerequisites
 
