@@ -1,0 +1,47 @@
+# Core scaling on one executor host: hog-exec limited to K = 1, 2, 4, ..., 64
+# cores, one hog-exec per L3 cache domain (K > 8 runs K / 8 hog-execs).
+# exec-cores-l3-pq-ed25519 with ML-DSA-65 wallets: each tx's signature is
+# checked in the wallet contract with mldsa-native's AVX2 backends, as hogd's
+# znver5 release runs it.
+# See docs/methodology.md, Signature schemes.
+#
+# Before a run, set:
+#   hogd_ref           a hogd tag that has the HOGD_EXTRA_BENCH_DIRS bench hook,
+#                      the simple_wallet_mldsa contract,
+#                      LoadgenRpc::generate_erc20_payments_experiment
+#                      and the HOGD_MLDSA_NATIVE option
+#   availability_zone  a zone that offers r8a.16xlarge:
+#     aws ec2 describe-instance-type-offerings --location-type availability-zone \
+#       --filters Name=instance-type,Values=r8a.16xlarge --region us-west-2
+#   ami_id             the Canonical Ubuntu 26.04 AMI ID for the region
+name = "exec-cores-l3-pq-mldsa"
+hogd_ref = "SET-ME"
+region = "us-west-2"
+availability_zone = ""
+ami_id = ""
+
+n_list = [1]
+exec_cores = [1, 2, 4, 8, 16, 32, 64]
+exec_per_l3 = true
+# jemalloc preloaded into hog-exec (see docs/methodology.md, Allocator).
+exec_allocator = "jemalloc"
+accounts = 100
+signature_scheme = "mldsa65"
+
+warmup_blocks = 1
+timed_blocks = 10
+# 7,500 txs per core: 480,000 txs at K = 64. hog-event refuses a block whose
+# tx bodies and events pass 2 GiB, about 575,000 ML-DSA-65 txs. Every variant
+# uses this size, so the schemes compare at equal blocks.
+txs_per_block_per_core = 7500
+batch_sizes = [5]
+repetitions = 3
+
+# tmpfs: the benchmark measures contract execution, not storage.
+storage = "tmpfs"
+
+[instance_types]
+runner = "r8a.16xlarge"
+exec = "r8a.16xlarge"
+db = "r8a.16xlarge"
+event = "r8a.16xlarge"

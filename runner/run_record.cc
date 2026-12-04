@@ -55,11 +55,12 @@ trial_json(const TrialRecord &r)
   return std::format(
       R"({{"nexec":{},"batch_size":{},"block_index":{},"warmup":{},)"
       R"("txs":{},"elapsed_ns":{},"tps":{},"work_tx_hash":{},)"
-      R"("accounts":{},"experiment":{},"open_ns":{},"exec_ns":{},)"
-      R"("close_ns":{},"runner_cpu_ns":{}}})",
+      R"("accounts":{},"experiment":{},"signature_scheme":{},"open_ns":{},)"
+      R"("exec_ns":{},"close_ns":{},"runner_cpu_ns":{}}})",
       r.nexec, r.batch_size, r.block_index, r.warmup ? "true" : "false",
       r.txs, r.elapsed_ns, number(r.tps), quote(r.work_tx_hash), r.accounts,
-      quote(r.experiment), r.open_ns, r.exec_ns, r.close_ns, r.runner_cpu_ns);
+      quote(r.experiment), quote(r.signature_scheme), r.open_ns, r.exec_ns,
+      r.close_ns, r.runner_cpu_ns);
 }
 
 std::string

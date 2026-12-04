@@ -76,6 +76,44 @@ def test_older_run_dir_is_refused(tmp_path):
         load_runs(tmp_path)
 
 
+def test_older_run_dir_without_backfilled_fields_is_read(tmp_path):
+    """signature_scheme and mldsa_portable came later, and every older run
+    used Ed25519: those runs read as Ed25519 with the default build."""
+    d = write_run(tmp_path, "20261021-1000-x-v1-n1-r1", scenario(tmp_path), tps=1)
+    toml = d / "scenario.resolved.toml"
+    toml.write_text("".join(x for x in toml.read_text().splitlines(True)
+                            if not x.startswith(("signature_scheme", "mldsa_portable"))))
+    _edit_trials(d, lambda rows: [{k: v for k, v in r.items() if k != "signature_scheme"}
+                                  for r in rows])
+    [r] = load_runs(tmp_path)
+    assert r.status == "ok"
+    assert (r.scenario.signature_scheme, r.scenario.mldsa_portable) == ("ed25519", False)
+
+
+def test_run_dir_missing_one_backfilled_field_is_refused(tmp_path):
+    s = scenario(tmp_path, signature_scheme="mldsa65", mldsa_portable=True)
+    d = write_run(tmp_path, "20261021-1000-x-v1-n1-r1", s, tps=1)
+    toml = d / "scenario.resolved.toml"
+    toml.write_text("".join(x for x in toml.read_text().splitlines(True)
+                            if not x.startswith("mldsa_portable")))
+    with pytest.raises(ValueError, match="written by an older whitney, no mldsa_portable"):
+        load_runs(tmp_path)
+
+
+def test_backfilled_values_are_the_scenario_defaults():
+    from whitney.results import _BACKFILLED
+    defaults = {f.name: f.default for f in fields(Scenario)}
+    assert _BACKFILLED == {k: defaults[k] for k in _BACKFILLED}
+
+
+def test_mldsa_run_is_not_grouped_with_ed25519(tmp_path):
+    write_run(tmp_path, "20261021-1000-x-v1-n1-r1", scenario(tmp_path), tps=1)
+    s = scenario(tmp_path, signature_scheme="mldsa65")
+    write_run(tmp_path, "20261021-1001-x-v1-n1-r2", s, tps=1)
+    with pytest.raises(ValueError, match="signature_scheme"):
+        summarize(load_runs(tmp_path), 1)
+
+
 _X8AEDZ = {"runner": "r8a.16xlarge", "exec": "r8a.16xlarge", "db": "x8aedz.12xlarge",
            "event": "x8aedz.12xlarge", "indexer": "x8aedz.12xlarge", "single": "m8a.48xlarge"}
 
@@ -276,11 +314,15 @@ def _set(i, **kw):
     (_set(1, nexec=2), "batch size 1 block 1: nexec 2 != N 1"),
     (_set(1, accounts=7), "batch size 1 block 1: accounts 7 != 100"),
     (_set(1, experiment="erc721"), "batch size 1 block 1: experiment erc721 != erc20_payments"),
+    (_set(1, signature_scheme="mldsa65"),
+     "batch size 1 block 1: signature_scheme mldsa65 != ed25519"),
     (_set(1, tps=200.0), "batch size 1 block 1: tps 200.0 does not match txs / elapsed_ns"),
     (_set(1, tps=None), "batch size 1 block 1: tps must be a number"),
     (_set(1, elapsed_ns=0), "batch size 1 block 1: elapsed_ns must be > 0"),
     (lambda rows: [{k: v for k, v in r.items() if k != "accounts"} for r in rows],
      "batch size 1 block 0: no accounts"),
+    (lambda rows: [{k: v for k, v in r.items() if k != "signature_scheme"} for r in rows],
+     "batch size 1 block 0: no signature_scheme"),
 ])
 def test_inconsistent_ok_run_is_invalid(tmp_path, edit, reason):
     s = scenario(tmp_path)

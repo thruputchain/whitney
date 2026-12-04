@@ -22,6 +22,7 @@ struct TrialRecord {
   std::string work_tx_hash;
   uint32_t accounts;
   std::string experiment;
+  std::string signature_scheme;
   // Wall time of the block's open, propose and close phases; their sum is
   // at most elapsed_ns.
   uint64_t open_ns;

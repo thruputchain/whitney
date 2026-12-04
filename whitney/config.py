@@ -28,6 +28,10 @@ GP3_BASELINE_IOPS = 3000
 GP3_IOPS_PER_MIBPS = 4
 IO2_IOPS_PER_GIB = 1000
 EXPERIMENTS = ("erc20_payments",)
+# How the loadgen wallets sign the work txs. Each wallet checks its owner's
+# signature in the contract: simple_wallet (Ed25519) or simple_wallet_mldsa
+# (ML-DSA-65).
+SIGNATURE_SCHEMES = ("ed25519", "mldsa65")
 # hog-exec's malloc: glibc ("system", as hogd ships) or a preloaded jemalloc.
 EXEC_ALLOCATORS = ("system", "jemalloc")
 # Parsed so the error can say why: its signatures cover the whole tx,
@@ -82,6 +86,11 @@ class Scenario:
     single_host: bool = False
     instance_types: dict[str, str] = field(default_factory=_default_instance_types)
     experiment: Literal["erc20_payments"] = "erc20_payments"
+    signature_scheme: Literal["ed25519", "mldsa65"] = "ed25519"
+    # Build hogd with HOGD_MLDSA_NATIVE=OFF: ML-DSA verification uses
+    # mldsa-native's portable C code, as hogd's x86-64-v2 release does, not
+    # the AVX2 backends of its znver5 release.
+    mldsa_portable: bool = False
     accounts: int = 100
     txs_per_block: int = 1_000_000
     # > 0: each block has txs_per_block_per_exec × N txs, so block time stays
@@ -150,8 +159,8 @@ def _val(v: Any) -> str:
 _FIELD_TYPES: dict[str, Any] = {
     "name": str, "hogd_ref": str, "region": str, "availability_zone": str,
     "ami_id": str, "storage": str, "experiment": str, "uniquifier_layout": str,
-    "exec_allocator": str,
-    "indexer": bool, "single_host": bool, "exec_per_l3": bool,
+    "exec_allocator": str, "signature_scheme": str,
+    "indexer": bool, "single_host": bool, "exec_per_l3": bool, "mldsa_portable": bool,
     "accounts": int, "txs_per_block": int, "txs_per_block_per_exec": int,
     "txs_per_block_per_core": int, "warmup_blocks": int,
     "timed_blocks": int, "connections_per_exec": int,
@@ -296,6 +305,10 @@ def _validate(s: Scenario) -> None:
                             f"{UNSUPPORTED_EXPERIMENTS[s.experiment]}")
     if s.experiment not in EXPERIMENTS:
         raise ScenarioError(f"experiment must be one of {', '.join(EXPERIMENTS)}")
+    if s.signature_scheme not in SIGNATURE_SCHEMES:
+        raise ScenarioError(f"signature_scheme must be one of {', '.join(SIGNATURE_SCHEMES)}")
+    if s.mldsa_portable and s.signature_scheme != "mldsa65":
+        raise ScenarioError('mldsa_portable requires signature_scheme = "mldsa65"')
     for key in UINT32_FIELDS:
         if getattr(s, key) > UINT32_MAX:
             raise ScenarioError(f"{key} must be <= {UINT32_MAX}")

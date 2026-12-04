@@ -213,6 +213,7 @@ def runner_command(s: Scenario, n: int, timeout: int, cores: int | None = None) 
         f"{BIN_DIR}/whitney-runner", "--roles", REMOTE_ROLES,
         "--accounts", str(s.accounts),
         "--experiment", s.experiment,
+        "--signature-scheme", s.signature_scheme,
         "--txs-per-block", str(s.block_txs(n, cores)),
         "--batch-sizes", ",".join(str(b) for b in s.batch_sizes),
         "--warmup-blocks", str(s.warmup_blocks),
@@ -538,7 +539,7 @@ def run_scenario(s: Scenario, n: int, opts: RunOptions, ex: Exec,
     creds = prepare_aws(opts.aws_creds, s.region, opts.cache, ex,
                         max_lifetime_minutes=opts.max_lifetime_minutes)
     if opts.archive:
-        archive = load_archive(opts.archive, s)
+        archive = load_archive(opts.archive, s, ex)
     else:
         archive = ensure_build(s, opts.cache, ex, arch=opts.arch)
     run_dir = new_run_dir(opts.results_root, s, n, rep=1, cores=cores)

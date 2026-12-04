@@ -29,7 +29,8 @@ def trial(s, n: int, batch_size: int, block_index: int, tps: float,
             "elapsed_ns": elapsed, "tps": float(tps),
             "open_ns": open_ns, "exec_ns": elapsed - open_ns - close_ns, "close_ns": close_ns,
             "runner_cpu_ns": 10 * elapsed,
-            "work_tx_hash": "00", "accounts": s.accounts, "experiment": s.experiment}
+            "work_tx_hash": "00", "accounts": s.accounts, "experiment": s.experiment,
+            "signature_scheme": s.signature_scheme}
 
 
 def write_run(root: Path, name: str, s, *, status="ok", sha="a" * 64, tps=100.0,

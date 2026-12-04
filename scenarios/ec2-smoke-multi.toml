@@ -8,7 +8,8 @@
 # ami_id before provisioning (see docs/usage.md, Scenarios).
 name = "ec2-smoke-multi"
 # Set hogd_ref to a hogd tag or commit that has the HOGD_EXTRA_BENCH_DIRS
-# bench hook (see docs/usage.md, Scenarios).
+# bench hook, LoadgenRpc::generate_erc20_payments_experiment and the
+# HOGD_MLDSA_NATIVE option (see docs/usage.md, Scenarios).
 hogd_ref = "SET-ME"
 region = "us-west-2"
 availability_zone = ""
