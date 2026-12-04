@@ -72,7 +72,8 @@ class FakeExec:
     Rules match when their pattern is a substring of the joined argv. The
     newest matching rule wins. A rule's replies are used in order, and the
     last one repeats. An effect runs on each matching call. scp calls with
-    no rule create the local target. describe-instances finds nothing. The AWS credential check (credential
+    no rule create the local target. --print-key gives the key of
+    make_archive(out, KEY) for its ref and arch. describe-instances finds nothing. The AWS credential check (credential
     process, sts get-caller-identity) passes when no rule matches.
     """
 
@@ -108,6 +109,9 @@ class FakeExec:
                 return rule.replies.pop(0) if len(rule.replies) > 1 else rule.replies[0]
         if argv[0] == "scp":
             return Reply(effect=fake_scp)
+        if "--print-key" in argv:  # the key of make_archive(out, KEY) for this ref and arch
+            ref, arch = argv[argv.index("--hogd-ref") + 1], argv[argv.index("--arch") + 1]
+            return Reply(stdout=f"{ref}-{KEY.split('-')[-2]}-{arch}\n")
         if "export-credentials --format process" in line:
             return Reply(stdout=PROCESS_CREDS + "\n")
         if "ec2 describe-instances" in line:  # no orphaned instances
@@ -135,13 +139,14 @@ def fake_scp(argv: list[str]) -> None:
         dest.write_text("{}\n")
 
 
-def make_archive(out: Path, key: str, hogd_ref: str = "v0.1.31", arch: str = "znver5",
+def make_archive(out: Path, key: str, hogd_ref: str = "v0.1.31", arch: str | None = None,
                  build_flags: list[str] | None = None) -> Path:
     """Write whitney-<key>.tar.gz and its .sha256 the way build/package.sh does."""
     out.mkdir(parents=True, exist_ok=True)
     name = f"whitney-{key}"
-    manifest = {"hogd_ref": hogd_ref, "hogd_commit": "c0ffee", "arch": arch,
-                "whitney_src_hash": "ab" * 32,
+    manifest = {"hogd_ref": hogd_ref, "hogd_commit": "c0ffee",
+                "arch": arch or key.rsplit("-", 1)[-1],
+                "whitney_src_hash": key.split("-")[-2].ljust(64, "0"),
                 "build_flags": build_flags or ["-t", "Release", "-c", "gcc"]}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:

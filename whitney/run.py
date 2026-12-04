@@ -539,7 +539,7 @@ def run_scenario(s: Scenario, n: int, opts: RunOptions, ex: Exec,
     creds = prepare_aws(opts.aws_creds, s.region, opts.cache, ex,
                         max_lifetime_minutes=opts.max_lifetime_minutes)
     if opts.archive:
-        archive = load_archive(opts.archive, s)
+        archive = load_archive(opts.archive, s, ex)
     else:
         archive = ensure_build(s, opts.cache, ex, arch=opts.arch)
     run_dir = new_run_dir(opts.results_root, s, n, rep=1, cores=cores)

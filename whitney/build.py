@@ -34,18 +34,23 @@ def ensure_build(s: Scenario, cache: Path, ex: Exec, *, arch: str = "znver5") ->
     build.sh --print-key gives the cache key (hogd_ref, whitney source hash,
     build flags, arch), so Python never re-implements the hash.
     """
-    key_argv = [str(BUILD_SH), "--print-key", "--hogd-ref", s.hogd_ref, "--arch", arch,
-                *_variant_args(s.mldsa_portable)]
-    key = ex(key_argv).stdout.strip()
-    if not key:
-        raise RuntimeError("build.sh --print-key printed no key")
+    key = print_key(s, arch, ex)
     path = cache / archive_name(key)
     if not (path.is_file() and Path(f"{path}.sha256").is_file()):
         cache.mkdir(parents=True, exist_ok=True)
         path = run_build(s.hogd_ref, arch, cache, ex, mldsa_portable=s.mldsa_portable)
         if path.name != archive_name(key):
             raise RuntimeError(f"build.sh wrote {path.name}, expected {archive_name(key)}")
-    return load_archive(path, s)
+    return load_archive(path, s, ex, key=key)
+
+
+def print_key(s: Scenario, arch: str, ex: Exec) -> str:
+    """The archive key build.sh gives this checkout for the scenario and arch."""
+    key = ex([str(BUILD_SH), "--print-key", "--hogd-ref", s.hogd_ref, "--arch", arch,
+              *_variant_args(s.mldsa_portable)]).stdout.strip()
+    if not key:
+        raise RuntimeError("build.sh --print-key printed no key")
+    return key
 
 
 def _variant_args(mldsa_portable: bool) -> list[str]:
@@ -63,9 +68,15 @@ def run_build(hogd_ref: str, arch: str, out: Path, ex: Exec, *,
     return Path(lines[-1])
 
 
-def load_archive(path: Path, s: Scenario) -> Archive:
-    """Verify an archive against its .sha256 file and the scenario's hogd_ref
-    and mldsa_portable."""
+def load_archive(path: Path, s: Scenario, ex: Exec, *, key: str | None = None) -> Archive:
+    """Verify an archive against its .sha256 file, the scenario's hogd_ref
+    and mldsa_portable, and the key of this checkout.
+
+    key is the expected key. Without it (--archive), it is this checkout's
+    key for the manifest's arch. The key check stops an archive whose runner
+    takes other flags than run.runner_command sends. Without it, the runner
+    fails only after the cluster is up.
+    """
     sha_file = Path(f"{path}.sha256")
     if not path.is_file():
         raise ValueError(f"no archive at {path}")
@@ -84,6 +95,14 @@ def load_archive(path: Path, s: Scenario) -> Archive:
     if portable != s.mldsa_portable:
         raise ValueError(f"archive mldsa_portable {str(portable).lower()} != scenario "
                          f"mldsa_portable {str(s.mldsa_portable).lower()} ({path})")
+    arch = manifest.get("arch", "")
+    have_key = f"{s.hogd_ref}-{manifest.get('whitney_src_hash', '')[:12]}-{arch}"
+    want_key = key or print_key(s, arch, ex)
+    if have_key != want_key:
+        raise ValueError(
+            f"archive key {have_key} != {want_key} from this checkout: the archive has other runner "
+            f"or build sources ({path}). Rebuild it, or use the Whitney commit that built it "
+            f"({manifest.get('whitney_commit', 'unknown')}).")
     return Archive(path=path, sha256=got, manifest=manifest)
 
 

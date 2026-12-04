@@ -55,10 +55,12 @@ def test_build_passes_mldsa_portable(tmp_path, fx, scenario):
     fx.on("--out", Reply(effect=lambda argv: str(make_archive(
         cache, KEY, build_flags=["-x", "-DHOGD_MLDSA_NATIVE=OFF"])) + "\n"))
     a = ensure_build(s, cache, fx)
-    key_call = fx.calls[fx.find("--print-key")[0]].argv
-    assert key_call[-1] == "--mldsa-portable"
     assert fx.calls[builds(fx)[0]].argv[-1] == "--mldsa-portable"
     assert a.manifest["build_flags"] == ["-x", "-DHOGD_MLDSA_NATIVE=OFF"]
+    load_archive(a.path, s, fx)  # --archive <path>
+    key_calls = [fx.calls[i].argv for i in fx.find("--print-key")]
+    assert len(key_calls) == 2
+    assert all(c[-1] == "--mldsa-portable" for c in key_calls)
 
 
 @pytest.mark.parametrize("flags,portable,msg", [
@@ -67,11 +69,11 @@ def test_build_passes_mldsa_portable(tmp_path, fx, scenario):
     (["-x", "-DHOGD_MLDSA_NATIVE=ON"], True,
      "archive mldsa_portable false != scenario mldsa_portable true"),
 ])
-def test_archive_mldsa_portable_mismatch_rejected(tmp_path, scenario, flags, portable, msg):
+def test_archive_mldsa_portable_mismatch_rejected(tmp_path, fx, scenario, flags, portable, msg):
     s = scenario("signature_scheme='mldsa65'", f"mldsa_portable={str(portable).lower()}")
     path = make_archive(tmp_path, KEY, build_flags=flags)
     with pytest.raises(ValueError, match=msg):
-        load_archive(path, s)
+        load_archive(path, s, fx)
 
 
 def test_print_key_differs_with_mldsa_portable():
@@ -103,11 +105,12 @@ def test_cache_key_includes_whitney_source(tmp_path, fx, scenario):
     ensure_build(s, cache, ex)
     ensure_build(s, cache, ex)
     assert len(builds(fx)) == 1
+    before = set(keys)
     (repo / "runner" / "whitney_runner.cc").write_text("// changed\n")
     a = ensure_build(s, cache, ex)
-    assert keys[0] == keys[1] != keys[2]
+    assert len(before) == 1 and keys[-1] not in before
     assert len(builds(fx)) == 2
-    assert a.path.name == f"whitney-{keys[2]}.tar.gz"
+    assert a.path.name == f"whitney-{keys[-1]}.tar.gz"
 
 
 def test_archive_tag_mismatch_rejected(tmp_path, fx, scenario):
@@ -119,18 +122,40 @@ def test_archive_tag_mismatch_rejected(tmp_path, fx, scenario):
         ensure_build(s, cache, fx)
     assert not builds(fx)
     with pytest.raises(ValueError, match=msg):  # --archive <path>
-        load_archive(path, s)
+        load_archive(path, s, fx)
 
 
-def test_corrupt_archive_rejected(tmp_path, scenario):
+def test_archive_from_other_sources_rejected(tmp_path, fx, scenario):
+    """An archive whose runner sources differ from this checkout fails before any cluster."""
+    path = make_archive(tmp_path, KEY)
+    fx.on("--print-key", Reply(stdout="v0.1.31-fedcba987654-znver5\n"))
+    with pytest.raises(ValueError, match=r"archive key v0\.1\.31-0123456789ab-znver5 != "
+                                         r"v0\.1\.31-fedcba987654-znver5"):
+        load_archive(path, scenario(), fx)
+    key_call = fx.calls[fx.find("--print-key")[0]].argv
+    assert key_call[1:] == ["--print-key", "--hogd-ref", "v0.1.31", "--arch", "znver5"]
+
+
+def test_cached_archive_of_other_arch_rejected(tmp_path, fx, scenario):
+    """ensure_build checks the cached archive against the arch it was asked for."""
+    cache, key = tmp_path / "cache", "v0.1.31-0123456789ab-znver4"
+    built = make_archive(cache, KEY)  # a znver5 archive under the znver4 name
+    for ext in ("", ".sha256"):
+        Path(f"{built}{ext}").rename(cache / f"whitney-{key}.tar.gz{ext}")
+    with pytest.raises(ValueError, match=f"!= {key}"):  # fake --print-key echoes its arch
+        ensure_build(scenario(), cache, fx, arch="znver4")
+    assert not builds(fx)
+
+
+def test_corrupt_archive_rejected(tmp_path, fx, scenario):
     path = make_archive(tmp_path, KEY)
     path.write_bytes(path.read_bytes() + b"x")
     with pytest.raises(ValueError, match="archive sha256 mismatch"):
-        load_archive(path, scenario())
+        load_archive(path, scenario(), fx)
 
 
 def test_upload_archive_presigns_for_12h(tmp_path, fx, scenario):
-    a = load_archive(make_archive(tmp_path, KEY), scenario())
+    a = load_archive(make_archive(tmp_path, KEY), scenario(), fx)
     fx.on("aws s3 presign", Reply(stdout=PRESIGNED + "\n"))
     assert upload_archive(a, "bkt", fx, region="eu-west-1") == PRESIGNED
     # The key carries the archive hash: two builds of one cache key differ
@@ -138,9 +163,10 @@ def test_upload_archive_presigns_for_12h(tmp_path, fx, scenario):
     s3 = f"s3://bkt/whitney/whitney-{KEY}-{a.sha256[:12]}.tar.gz"
     # The presigned URL must be signed for the bucket's (scenario) region,
     # not the aws CLI default region.
-    assert fx.calls[0].argv == ["aws", "s3", "cp", str(a.path), s3, "--region", "eu-west-1"]
-    assert fx.calls[1].argv == ["aws", "s3", "presign", s3, "--expires-in", "43200",
-                                "--region", "eu-west-1"]
+    cp, presign = (fx.calls[i].argv for i in fx.find("aws s3"))
+    assert cp == ["aws", "s3", "cp", str(a.path), s3, "--region", "eu-west-1"]
+    assert presign == ["aws", "s3", "presign", s3, "--expires-in", "43200",
+                       "--region", "eu-west-1"]
 
 
 def test_run_and_sweep_upload_with_scenario_region(tmp_path, fx, scenario):
