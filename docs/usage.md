@@ -403,7 +403,7 @@ uv run whitney publish results/<ed25519-sweep> results/<mldsa65-sweep> results/<
 
 Its `INDEX.md` lists each auth sweep's settings, the files it published (never the names of files it left out), and the command to run it again, with the sweep's own `--max-hours` as it was given (or a note when its `command.txt` has none). Two sweep dirs with the same name are an error, in `publish` and in `auth-report`. The summaries are keyed by role, so the copy gives the same tables as the original.
 
-`--exclude <sweep dir>:<rep>` leaves a repetition out of the summaries, as in `auth-report`; its files are still published, and `INDEX.md` records the exclusion in that sweep's section. With two or more auth sweeps, `publish` also writes their combined `auth-summary.{csv,md}` and `auth-scaling.{svg,png}` (both schemes in one chart, the exclusions applied) at the top of the copy, and `INDEX.md` gives the `auth-report` command that makes them from the published sweep dirs. An `--exclude` that names no published auth sweep, or no run of it, is an error.
+`--exclude <sweep dir>:<rep>` leaves a repetition out of the summaries, as in `auth-report`; its files are still published, `INDEX.md` records the exclusion in that sweep's section, and the sweep's `excluded.json` lists the excluded reps (`{"reps": [2]}`), so the summaries can be rebuilt from the published files. With two or more auth sweeps, `publish` also writes their combined `auth-summary.{csv,md}` and `auth-scaling.{svg,png}` (both schemes in one chart, the exclusions applied) at the top of the copy, and `INDEX.md` gives the `auth-report` command that makes them from the published sweep dirs. An `--exclude` that names no published auth sweep, or no run of it, is an error.
 
 ## Known limits
 

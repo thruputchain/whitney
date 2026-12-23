@@ -1460,7 +1460,8 @@ def _auth_section(name: str, root: Path, runs: list[AuthRun], no_chart: str | No
              f"- Runs: {ok} ok, {len(runs) - ok} failed"
              + (f" ({invalid} invalid)" if invalid else ""),
              *([f"- Excluded from the summary: `{_exclude_args(exclude)}` (a rerun sweep "
-                "replaces those repetitions; their files are still here)"] if exclude else []),
+                "replaces those repetitions; their files are still here; `excluded.json` "
+                "lists them)"] if exclude else []),
              *(["- Every repetition of this sweep is excluded from the summary."]
                if exclude and not runs else []),
              *_aborted(root),
@@ -1555,6 +1556,9 @@ def publish(srcs: list[Path], out: Path, batch_size: int | None = None,
             if kind == "auth":  # batch_size is for exec results
                 auth.append((src, name))
                 mine = {e for e in exclude if e[0] == name}
+                if mine:  # so the published summaries can be rebuilt from the files
+                    (tmp / name / "excluded.json").write_text(
+                        json.dumps({"reps": sorted(rep for _, rep in mine)}) + "\n")
                 runs, no_chart = _summarize_auth([tmp / name], tmp / name / "auth-summary", mine)
                 _check_summary([src], [tmp / name], name, kind, None, mine)
                 sections += _auth_section(name, tmp / name, runs, no_chart, c, mine)

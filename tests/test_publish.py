@@ -1105,6 +1105,9 @@ def test_publish_exclude_applies_to_the_summaries_and_is_recorded(tmp_path):
             "--out <report>") in index
     # The excluded rep's files are still published.
     assert (out / AUTH_SWEEP / _auth_run_name(AUTH_PTS[0], 2) / "summary.json").is_file()
+    # The exclusion is recorded beside the files, so the summaries can be rebuilt.
+    assert json.loads((out / AUTH_SWEEP / "excluded.json").read_text()) == {"reps": [2]}
+    assert not (out / AUTH_RERUN / "excluded.json").exists()
 
 
 def test_publish_exclude_must_name_a_published_auth_rep(tmp_path):
