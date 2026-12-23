@@ -64,3 +64,70 @@ def test_relative_links_resolve(path):
         if target.startswith("http"):
             continue
         assert (path.parent / target).exists(), f"{path.name} links to missing {target}"
+
+
+def test_methodology_covers_the_auth_tier():
+    text = METHODOLOGY.read_text()
+    for p in ("## Auth tier", "busy cores", "us/tx", "p50", "p99", "load CPU",
+              "`unix_s`", "`window_start_unix`", "`window_end_unix`", "sadf -U",
+              "time zone", "midnight", "0 and 0", "### Load headroom", "24 Gbps",
+              "48 busy cores", "`[1, 64, 2]`", "`[1, 64, 4]`", "5%", "### Network cap",
+              "3,660", "predicted", "measured receive bytes per tx", "off scale",
+              "30 Gbps", "1.0M tx/s", "expected finding", "ENA", "exactly 5% passes",
+              "unpaired repetitions",
+              "diagnostics, not acceptance criteria", "median of the per-repetition",
+              "--exclude"):
+        assert p in text, f"methodology.md lacks: {p}"
+
+
+def test_usage_covers_auth_on_ec2():
+    text = USAGE.read_text()
+    for p in ("## Auth tier (EC2)", "whitney auth-report", "--exclude <sweep dir>:<rep>",
+              "auth-summary.md", "auth-scaling.png", "--budget-usd", "--usd-per-instance-hour",
+              "planning guard", "not a hard cap", "--max-hours", "shutdown timer",
+              "`--keep` cannot go with `--budget-usd`", "always destroys its cluster",
+              "-n<N>-c<K>-m<M>-r<rep>", "summary.json", "units.json", "ena.json",
+              "load-<role>.err", "server-<role>.jsonl", "sar/<role>.csv", "repetitions = 1",
+              "the `.err` files", "`mem_total_kb`", "the host name column is the role",
+              "does not parse", "never the names of files it left out", "--max-hours"):
+        assert p in text, f"usage.md lacks: {p}"
+
+
+def _commands(block: str) -> list[list[str]]:
+    import shlex
+    return [shlex.split(c) for c in block.replace("\\\n", " ").splitlines() if c.strip()]
+
+
+def test_usage_auth_reproduce_command_parses():
+    """The auth reproduce commands in usage.md parse with whitney's own parser
+    (placeholders filled in), so every option they name exists."""
+    from whitney.cli import build_parser
+    text = USAGE.read_text().split("## Auth tier (EC2)", 1)[1].split("\n## ", 1)[0]
+    blocks = re.findall(r"```sh\n(.*?)```", text, re.S)
+    cmds = [c for b in blocks for c in _commands(b)]
+    seen = set()
+    for c in cmds:
+        assert c[:3] == ["uv", "run", "whitney"], c
+        argv = [re.sub(r"<your-ip>", "192.0.2.1", a) for a in c[3:]]
+        argv = [a.replace("<usd>", "5").replace("<usd-left>", "4") for a in argv]
+        args = build_parser().parse_args(argv)
+        seen.add(args.command)
+        if args.command == "sweep":
+            assert args.scenario in ("scenarios/auth-ec2-ed25519.toml",
+                                     "scenarios/auth-ec2-mldsa65.toml")
+            assert (ROOT / args.scenario).is_file()
+    assert {"sweep", "auth-report", "publish"} <= seen
+
+
+def test_usage_describes_the_off_scale_cap_note():
+    text = USAGE.read_text()
+    assert "hidden when" not in text
+    assert "off scale" in text
+
+
+def test_usage_describes_the_round_2_publish_rules():
+    text = USAGE.read_text()
+    for p in ("cannot publish safely", "plain substring", "also files it leaves out",
+              "inside a longer word", "Two sweep dirs with the same name are an error",
+              "as it was given", "unreadable status.json"):
+        assert p in text, p

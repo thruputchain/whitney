@@ -6,7 +6,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 STORAGE = ("tmpfs", "ebs", "nvme")
 # Families whose instances have local NVMe instance storage (storage = "nvme").
@@ -56,6 +56,16 @@ MAX_EXPIRY_HEIGHTS = 4000
 HOGD_REF_PLACEHOLDER = "SET-ME"
 # Names that go into result and work dir paths (scenario name, hogd_ref).
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# Scenario kinds: "exec" (the executor benchmark, today's) and "auth" (the
+# auth tier: N auth hosts, K server cores, M load hosts per point).
+KINDS = ("exec", "auth")
+AUTH_PATTERNS = ("fixed", "cycle")  # whitney-auth-load --pattern
+AUTH_MAX_SECONDS = 1_000_000  # whitney-auth-load --warmup, --seconds
+# The shortest auth_seconds: the measurement window is the loads' common
+# window minus 1 s (auth_summary.WINDOW_TRIM_S) at each end, and needs two
+# server reports (one a second) inside it; 10 s leaves room for both.
+AUTH_MIN_SECONDS = 10
+AUTH_SERVER_CORES = (1, 64)  # K: cores of the auth server, taskset 0-(K-1)
 
 
 class ScenarioError(ValueError):
@@ -70,7 +80,15 @@ def _default_instance_types() -> dict[str, str]:
         "event": "r8a.16xlarge",
         "indexer": "r8a.16xlarge",
         "single": "m8a.48xlarge",
+        "auth": "r8a.16xlarge",
+        "authload": "r8a.16xlarge",
     }
+
+
+def _default_auth_points() -> list[list[int]]:
+    # K sweep at N = 1 (M = 2), M = 2 against M = 4 at N = 1, K = 64 (the load
+    # headroom check), and N scaling from 1 to 2 at K = 64, M = 4.
+    return [[1, 8, 2], [1, 16, 2], [1, 32, 2], [1, 64, 2], [1, 64, 4], [2, 64, 4]]
 
 
 @dataclass(frozen=True)
@@ -78,7 +96,8 @@ class Scenario:
     name: str
     hogd_ref: str
     region: str
-    n_list: list[int]
+    n_list: list[int] = field(default_factory=list)  # exec only; required there
+    kind: Literal["exec", "auth"] = "exec"
     availability_zone: str = ""  # must offer every instance type of the scenario
     ami_id: str = ""  # Canonical Ubuntu 26.04 for the region
     storage: Literal["tmpfs", "ebs", "nvme"] = "tmpfs"
@@ -119,6 +138,16 @@ class Scenario:
     ebs_volume_size_gib: int = 200
     ebs_iops: int = 16000
     ebs_throughput_mibps: int = 1000  # gp3 only; io2 ignores it
+    # kind = "auth": points [N auth hosts, K server cores, M load hosts]. The
+    # load totals (connections and in-flight per server) split over the M hosts.
+    auth_points: list[list[int]] = field(default_factory=_default_auth_points)
+    auth_connections: int = 16
+    auth_in_flight: int = 1024
+    auth_batch: int = 64
+    auth_pattern: str = "cycle"
+    auth_warmup: int = 5  # seconds
+    auth_seconds: int = 30  # timed seconds
+    auth_accounts: int = 16384
 
     def block_txs(self, n: int, cores: int | None = None) -> int:
         """Txs per block for a run with n executors of cores each (None: no limit)."""
@@ -131,8 +160,12 @@ class Scenario:
         return self.txs_per_block
 
     def to_toml(self) -> str:
+        """The common fields and this kind's fields (the other kind's are unused)."""
         scalars, tables = [], []
+        keep = fields_for(self.kind)
         for f in fields(self):
+            if f.name not in keep:
+                continue
             v = getattr(self, f.name)
             if isinstance(v, dict):
                 lines = [f"[{f.name}]"] + [f"{_key(k)} = {_val(x)}" for k, x in v.items()]
@@ -140,6 +173,36 @@ class Scenario:
             else:
                 scalars.append(f"{f.name} = {_val(v)}")
         return "\n".join(scalars) + "\n" + "".join(f"\n{t}\n" for t in tables)
+
+
+class AuthPoint(NamedTuple):
+    n: int  # auth server hosts
+    k: int  # cores per server (taskset 0-(k-1))
+    m: int  # load hosts
+
+
+def auth_points(s: Scenario) -> list[AuthPoint]:
+    return [AuthPoint(*p) for p in s.auth_points]
+
+
+def auth_cluster_size(s: Scenario) -> tuple[int, int]:
+    """Hosts one cluster needs for every point: (max N, max M)."""
+    pts = auth_points(s)
+    return max(p.n for p in pts), max(p.m for p in pts)
+
+
+COMMON_FIELDS = frozenset({
+    "name", "kind", "hogd_ref", "region", "availability_zone", "ami_id", "instance_types",
+    "repetitions", "signature_scheme", "mldsa_portable"})
+AUTH_FIELDS = frozenset({
+    "auth_points", "auth_connections", "auth_in_flight", "auth_batch", "auth_pattern",
+    "auth_warmup", "auth_seconds", "auth_accounts"})
+EXEC_FIELDS = frozenset(f.name for f in fields(Scenario)) - COMMON_FIELDS - AUTH_FIELDS
+
+
+def fields_for(kind: str) -> frozenset[str]:
+    """Every Scenario field that applies to a kind (kind itself included)."""
+    return COMMON_FIELDS | (AUTH_FIELDS if kind == "auth" else EXEC_FIELDS)
 
 
 def _key(k: str) -> str:
@@ -159,7 +222,7 @@ def _val(v: Any) -> str:
 _FIELD_TYPES: dict[str, Any] = {
     "name": str, "hogd_ref": str, "region": str, "availability_zone": str,
     "ami_id": str, "storage": str, "experiment": str, "uniquifier_layout": str,
-    "exec_allocator": str, "signature_scheme": str,
+    "exec_allocator": str, "signature_scheme": str, "kind": str, "auth_pattern": str,
     "indexer": bool, "single_host": bool, "exec_per_l3": bool, "mldsa_portable": bool,
     "accounts": int, "txs_per_block": int, "txs_per_block_per_exec": int,
     "txs_per_block_per_core": int, "warmup_blocks": int,
@@ -169,8 +232,11 @@ _FIELD_TYPES: dict[str, Any] = {
     "instance_types": dict, "cpu_layout": dict,
     "ebs_volume_type": str, "ebs_volume_size_gib": int, "ebs_iops": int,
     "ebs_throughput_mibps": int,
+    "auth_points": list, "auth_connections": int, "auth_in_flight": int, "auth_batch": int,
+    "auth_warmup": int, "auth_seconds": int, "auth_accounts": int,
 }
-_REQUIRED = ("name", "hogd_ref", "region", "n_list")
+_REQUIRED = ("name", "hogd_ref", "region")
+_REQUIRED_EXEC = ("n_list",)
 
 
 def _check_type(key: str, value: Any) -> None:
@@ -180,6 +246,8 @@ def _check_type(key: str, value: Any) -> None:
         ok = False
     if not ok:
         raise ScenarioError(f"{key} must be {want.__name__}")
+    if key == "auth_points":  # list of [N, K, M]: checked in _validate_auth
+        return
     if want is list and not all(isinstance(x, int) and not isinstance(x, bool) for x in value):
         raise ScenarioError(f"{key} must be a list of int")
     if want is dict and not all(isinstance(k, str) and isinstance(x, str) for k, x in value.items()):
@@ -292,6 +360,47 @@ def _validate_storage(s: Scenario) -> None:
                 f"(e.g. x8aedz.12xlarge); got {', '.join(bad)}")
 
 
+def _validate_auth(s: Scenario) -> None:
+    # The bounds are whitney-auth-load's: a bad scenario fails here, not after
+    # a cluster boots. Connections and in-flight are checked per load host below.
+    if not 1 <= s.auth_batch <= UINT32_MAX:
+        raise ScenarioError(f"auth_batch must be 1-{UINT32_MAX}")
+    if s.auth_pattern not in AUTH_PATTERNS:
+        raise ScenarioError(f"auth_pattern must be one of {', '.join(AUTH_PATTERNS)}")
+    if not 0 <= s.auth_warmup <= AUTH_MAX_SECONDS:
+        raise ScenarioError(f"auth_warmup must be 0-{AUTH_MAX_SECONDS}")
+    if not AUTH_MIN_SECONDS <= s.auth_seconds <= AUTH_MAX_SECONDS:
+        raise ScenarioError(f"auth_seconds must be {AUTH_MIN_SECONDS}-{AUTH_MAX_SECONDS}")
+    if s.auth_accounts < 1:  # both binaries take 1 (not exec's MIN_ACCOUNTS)
+        raise ScenarioError("auth_accounts must be >= 1")
+    if s.auth_in_flight < s.auth_connections:
+        raise ScenarioError("auth_in_flight must be >= auth_connections")
+    pts = s.auth_points
+    if not pts:
+        raise ScenarioError("auth_points must not be empty")
+    for p in pts:
+        if not (isinstance(p, list) and len(p) == 3
+                and all(isinstance(x, int) and not isinstance(x, bool) for x in p)):
+            raise ScenarioError(f"auth_points must be a list of [N, K, M] int triples: {p!r}")
+        n, k, m = p
+        if n < 1:
+            raise ScenarioError(f"auth_points {p}: N must be >= 1")
+        if not AUTH_SERVER_CORES[0] <= k <= AUTH_SERVER_CORES[1]:
+            raise ScenarioError(f"auth_points {p}: K must be {AUTH_SERVER_CORES[0]}-"
+                                f"{AUTH_SERVER_CORES[1]}")
+        if m < 1:
+            raise ScenarioError(f"auth_points {p}: M must be >= 1")
+        for key in ("auth_connections", "auth_in_flight"):
+            total = getattr(s, key)
+            if total % m:
+                raise ScenarioError(f"auth_points {p}: M={m} must divide {key} ({total})")
+            if not 1 <= total // m <= UINT32_MAX:  # the load's per-host flag
+                raise ScenarioError(f"auth_points {p}: {key} / M must be 1-{UINT32_MAX}")
+    dups = [p for i, p in enumerate(pts) if p in pts[:i]]
+    if dups:  # each point is one run dir per repetition
+        raise ScenarioError(f"auth_points must not repeat a point: {dups[0]}")
+
+
 def _validate(s: Scenario) -> None:
     if not SAFE_NAME.fullmatch(s.name):
         raise ScenarioError(
@@ -299,16 +408,23 @@ def _validate(s: Scenario) -> None:
     if s.hogd_ref == HOGD_REF_PLACEHOLDER:
         raise ScenarioError("hogd_ref must be set to a hogd tag or commit that contains "
                             "the HOGD_EXTRA_BENCH_DIRS hook (for example --set hogd_ref='<ref>')")
+    if s.kind not in KINDS:
+        raise ScenarioError(f"kind must be one of {', '.join(KINDS)}")
+    if s.signature_scheme not in SIGNATURE_SCHEMES:
+        raise ScenarioError(f"signature_scheme must be one of {', '.join(SIGNATURE_SCHEMES)}")
+    if s.mldsa_portable and s.signature_scheme != "mldsa65":
+        raise ScenarioError('mldsa_portable requires signature_scheme = "mldsa65"')
+    if s.repetitions < 1:
+        raise ScenarioError("repetitions must be >= 1")
+    if s.kind == "auth":
+        _validate_auth(s)
+        return
     _validate_storage(s)
     if s.experiment in UNSUPPORTED_EXPERIMENTS:
         raise ScenarioError(f"experiment {s.experiment} is not supported: "
                             f"{UNSUPPORTED_EXPERIMENTS[s.experiment]}")
     if s.experiment not in EXPERIMENTS:
         raise ScenarioError(f"experiment must be one of {', '.join(EXPERIMENTS)}")
-    if s.signature_scheme not in SIGNATURE_SCHEMES:
-        raise ScenarioError(f"signature_scheme must be one of {', '.join(SIGNATURE_SCHEMES)}")
-    if s.mldsa_portable and s.signature_scheme != "mldsa65":
-        raise ScenarioError('mldsa_portable requires signature_scheme = "mldsa65"')
     for key in UINT32_FIELDS:
         if getattr(s, key) > UINT32_MAX:
             raise ScenarioError(f"{key} must be <= {UINT32_MAX}")
@@ -361,8 +477,6 @@ def _validate(s: Scenario) -> None:
     for key in ("connections_per_exec", "coros_per_connection"):
         if getattr(s, key) <= 0:
             raise ScenarioError(f"{key} must be > 0")
-    if s.repetitions < 1:
-        raise ScenarioError("repetitions must be >= 1")
     if not s.batch_sizes:
         raise ScenarioError("batch_sizes must not be empty")
     if any(b < 1 for b in s.batch_sizes):
@@ -396,7 +510,15 @@ def load_scenario(path: Path, overrides: list[str]) -> Scenario:
     for key in data:
         if key not in _FIELD_TYPES:
             raise ScenarioError(f"unknown scenario key: {key}")
-    for key in _REQUIRED:
+    kind = data.get("kind", "exec")
+    if kind not in KINDS:  # also a non-str kind: _check_type below names the type
+        if isinstance(kind, str):
+            raise ScenarioError(f"kind must be one of {', '.join(KINDS)}")
+    else:
+        for key in data:
+            if key not in fields_for(kind):
+                raise ScenarioError(f"{key} is not a key of kind {kind}")
+    for key in _REQUIRED + (_REQUIRED_EXEC if kind == "exec" else ()):
         if key not in data:
             raise ScenarioError(f"missing required scenario key: {key}")
     for key, value in data.items():

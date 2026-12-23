@@ -10,7 +10,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from whitney.config import Scenario, load_scenario
+from whitney.config import Scenario, fields_for, load_scenario
 from whitney.cpus import cpuset_size, procs_per_host
 
 # Runs pool into one summary only if every field here matches, except storage
@@ -20,13 +20,15 @@ from whitney.cpus import cpuset_size, procs_per_host
 # in the key so a mismatch names it. Not in the key, so free to differ:
 # n_list, exec_cores, repetitions, region, availability_zone, ami_id.
 EBS_FIELDS = ("ebs_volume_type", "ebs_volume_size_gib", "ebs_iops", "ebs_throughput_mibps")
-GROUP_FIELDS = ("name", "archive_sha256", "storage", "indexer", "single_host", "experiment",
+GROUP_FIELDS = ("name", "kind", "archive_sha256", "storage", "indexer", "single_host", "experiment",
                 "signature_scheme", "mldsa_portable",
                 "accounts", "txs_per_block", "txs_per_block_per_exec",
                 "txs_per_block_per_core", "batch_sizes", "warmup_blocks", "timed_blocks",
                 "connections_per_exec", "coros_per_connection", "uniquifier_layout",
                 "exec_allocator", "exec_per_l3", "instance_types", "cpu_layout", *EBS_FIELDS)
-_DIR = re.compile(r"-n(\d+)(?:-c(\d+))?-r(\d+)$")
+# -m<M> is an auth run dir's (whitney.auth_results reads those): accepted here
+# only to refuse it by name.
+_DIR = re.compile(r"-n(\d+)(?:-c(\d+))?(?:-m(\d+))?-r(\d+)$")
 
 
 @dataclass
@@ -100,9 +102,12 @@ def load_runs(root: Path) -> list[Run]:
         if status not in ("ok", "failed"):
             raise ValueError(f"{status_file}: bad status {status!r}")
         scenario, legacy = _load_run_scenario(d / "scenario.resolved.toml")
+        if scenario.kind == "auth" or m.group(3):
+            raise ValueError(f"an auth run, not an exec run: summarize auth sweeps with "
+                             f"`whitney summarize` (no --batch-size) or `whitney auth-report`: {d}")
         sha_file = d / "archive.sha256"
         sha = sha_file.read_text().strip() if sha_file.is_file() else ""
-        n, rep = int(m.group(1)), int(m.group(3))
+        n, rep = int(m.group(1)), int(m.group(4))
         cores = int(m.group(2)) if m.group(2) else None
         if bool(scenario.exec_cores) != (cores is not None):
             raise ValueError(f"run dir name and scenario disagree on exec_cores "
@@ -159,7 +164,10 @@ def _load_run_scenario(path: Path) -> tuple[Scenario, bool]:
     every older run used. The bool is True for such an older run dir."""
     s = load_scenario(path, [])
     have = tomllib.loads(path.read_text())
-    missing = [f.name for f in fields(Scenario) if f.name not in have]
+    # A resolved TOML without kind is an exec run's, from before kinds existed.
+    kind = have.get("kind", "exec")
+    want = fields_for(kind) - {"kind"}
+    missing = [f.name for f in fields(Scenario) if f.name in want and f.name not in have]
     # All of them or none: they came in one change.
     legacy = set(_BACKFILLED) <= set(missing)
     if legacy:

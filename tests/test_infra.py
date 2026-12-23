@@ -1,4 +1,5 @@
 """tofu apply and destroy: inputs, capacity errors, deadlines, and the orphan sweep."""
+import ipaddress
 import json
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import pytest
 
 from fakes import (ICE, PRESIGNED, PROGRESS, SIGNATURE, WEST, Reply, install_cluster, interrupt,
                    opts, status)
-from whitney.config import ScenarioError
+from whitney.config import ScenarioError, load_scenario
 from whitney.infra import apply_cluster
 from whitney.run import run_scenario
 
@@ -23,7 +24,7 @@ X8AEDZ = ("storage='nvme'", "instance_types={db='x8aedz.12xlarge', event='x8aedz
 def test_apply_requires_az_and_ami(tmp_path, fx, scenario, ov):
     with pytest.raises(ScenarioError, match="availability_zone and ami_id must be set"):
         apply_cluster(scenario(ov), 1, PRESIGNED, "ab" * 32, tmp_path / "wd", fx,
-                      ssh_key_name="me", operator_cidr="198.51.100.7/32",
+                      ssh_key_name="me", operator_cidrs=["198.51.100.7/32"],
                       max_lifetime_minutes=60)
     assert not fx.find("tofu")
 
@@ -33,11 +34,12 @@ def test_apply_writes_vars_file_not_argv(tmp_path, fx, scenario):
     wd = tmp_path / "wd"
     wd.mkdir()
     c = apply_cluster(scenario(), 2, PRESIGNED, "ab" * 32, wd, fx,
-                      ssh_key_name="me", operator_cidr="198.51.100.7/32",
+                      ssh_key_name="me", operator_cidrs=["198.51.100.7/32", "198.51.100.7/32"],
                       max_lifetime_minutes=90)
     tfvars = json.loads((wd / "whitney.auto.tfvars.json").read_text())
     assert tfvars["n_exec"] == 2 and tfvars["archive_url"] == PRESIGNED
     assert tfvars["max_lifetime_minutes"] == 90
+    assert tfvars["operator_cidrs"] == ["198.51.100.7/32"]  # once: EC2 refuses a repeated rule
     assert tfvars["availability_zone"] == "us-east-1a" and tfvars["cluster_name"] == "wd"
     assert tfvars["instance_types"]["exec"] == "r8a.16xlarge"
     assert (tfvars["storage"], tfvars["ebs_volume_type"], tfvars["ebs_volume_size_gib"],
@@ -264,3 +266,68 @@ def test_interrupted_run_still_sweeps_tags(tmp_path, fx, scenario):
     st = status(d)
     assert st["error"].startswith("interrupted: received SIGTERM")
     assert st["cleanup"][0].startswith("orphan check failed: ")
+
+
+# ---- auth layout -----------------------------------------------------------------------
+
+AUTH_TOML = """
+name = "auth-scaling"
+kind = "auth"
+hogd_ref = "v0.2.0"
+region = "us-east-1"
+availability_zone = "us-east-1a"
+ami_id = "ami-0123456789abcdef0"
+auth_points = {points}
+"""
+
+
+def _auth(tmp_path, points="[[2, 8, 4], [4, 8, 8]]"):
+    p = tmp_path / "auth.toml"
+    p.write_text(AUTH_TOML.format(points=points))
+    return load_scenario(p, [])
+
+
+def _apply(s, tmp_path, fx, n_exec, **kw):
+    wd = tmp_path / "wd"
+    wd.mkdir(exist_ok=True)
+    c = apply_cluster(s, n_exec, PRESIGNED, "ab" * 32, wd, fx,
+                      ssh_key_name="me", operator_cidrs=["198.51.100.7/32"],
+                      max_lifetime_minutes=90, **kw)
+    return c, json.loads((wd / "whitney.auto.tfvars.json").read_text())
+
+
+def test_auth_tfvars(tmp_path, fx):
+    install_cluster(fx, 0, auths=4, authloads=8)
+    _, tfvars = _apply(_auth(tmp_path), tmp_path, fx, 0)
+    assert (tfvars["layout"], tfvars["n_auth"], tfvars["n_authload"], tfvars["n_exec"]) == ("auth", 4, 8, 0)
+    assert tfvars["indexer"] is False and tfvars["single_host"] is False
+    assert tfvars["instance_types"]["auth"] == "r8a.16xlarge"
+    assert tfvars["instance_types"]["authload"] == "r8a.16xlarge"
+
+
+def test_exec_tfvars_unchanged(tmp_path, fx, scenario):
+    install_cluster(fx, 2)
+    _, tfvars = _apply(scenario(), tmp_path, fx, 2)
+    assert not {"layout", "n_auth", "n_authload"} & set(tfvars)
+    assert tfvars["n_exec"] == 2
+
+
+def test_auth_cluster_hosts(tmp_path, fx):
+    install_cluster(fx, 0, auths=2, authloads=4)
+    c, _ = _apply(_auth(tmp_path, "[[2, 8, 4]]"), tmp_path, fx, 0)
+    hosts = c.hosts()
+    assert list(hosts) == ["auth0", "auth1", "authload0", "authload1", "authload2", "authload3"]
+    assert len(set(hosts.values())) == 6
+    assert list(hosts.values()) == [h["public_ip"] for h in c.roles["auths"] + c.roles["authloads"]]
+    assert all(ipaddress.ip_address(h["public_ip"]) and ipaddress.ip_address(h["private_ip"])
+               for h in c.roles["auths"] + c.roles["authloads"])
+
+
+def test_auth_rejects_remote_write(tmp_path, fx):
+    wd = tmp_path / "wd"
+    wd.mkdir()
+    with pytest.raises(ScenarioError, match="remote.write.*auth"):
+        apply_cluster(_auth(tmp_path), 0, PRESIGNED, "ab" * 32, wd, fx,
+                      ssh_key_name="me", operator_cidrs=["198.51.100.7/32"],
+                      max_lifetime_minutes=90, remote_write=object())
+    assert not fx.find("tofu")

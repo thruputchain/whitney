@@ -5,7 +5,7 @@ variables {
   availability_zone    = "us-east-2a"
   ami_id               = "ami-0123456789abcdef0"
   ssh_key_name         = "whitney"
-  operator_cidr        = "203.0.113.7/32"
+  operator_cidrs       = ["203.0.113.7/32"]
   n_exec               = 3
   indexer              = false
   single_host          = false
@@ -535,4 +535,203 @@ run "user_data_is_gzipped_and_fits" {
     condition     = length(local.user_data["single"]) > 16384
     error_message = "the rendered script is over 16 KiB: this test must still prove gzip is needed"
   }
+}
+
+run "exec_unchanged" {
+  command = apply
+
+  assert {
+    condition     = var.layout == "exec" && length(aws_instance.host) == 6
+    error_message = "the exec layout must plan as before: 6 hosts for n_exec=3"
+  }
+  assert {
+    condition     = length(output.roles.auths) == 0 && length(output.roles.authloads) == 0
+    error_message = "an exec cluster has no auth or authload hosts"
+  }
+  assert {
+    condition     = jsonencode(sort(keys(aws_instance.host))) == jsonencode(["db", "event", "exec0", "exec1", "exec2", "runner"])
+    error_message = "exec host names must not change"
+  }
+}
+
+run "auth_layout" {
+  command = apply
+  variables {
+    layout     = "auth"
+    n_exec     = 0
+    n_auth     = 4
+    n_authload = 8
+    instance_types = {
+      runner   = "r8a.16xlarge"
+      exec     = "r8a.16xlarge"
+      db       = "r8a.16xlarge"
+      event    = "r8a.16xlarge"
+      indexer  = "r8a.16xlarge"
+      single   = "m8a.48xlarge"
+      auth     = "r8a.16xlarge"
+      authload = "r8a.16xlarge"
+    }
+  }
+
+  assert {
+    condition     = length(aws_instance.host) == 12
+    error_message = "expected 4 auth + 8 authload hosts"
+  }
+  assert {
+    condition     = jsonencode(sort(keys(aws_instance.host))) == jsonencode(sort(concat([for i in range(4) : "auth${i}"], [for i in range(8) : "authload${i}"])))
+    error_message = "hosts must be auth0..auth3 and authload0..authload7 only"
+  }
+  assert {
+    condition     = alltrue([for h in aws_instance.host : h.placement_group == "whitney-test-pg" && h.instance_type == "r8a.16xlarge"])
+    error_message = "every host must be r8a.16xlarge in the cluster placement group"
+  }
+  assert {
+    condition     = alltrue([for h in local.hosts : length(h.control_ports) == 0 && length(h.work_roles) == 0 && length(h.metrics_ports) == 0])
+    error_message = "auth hosts have no control or metrics ports"
+  }
+  assert {
+    condition     = alltrue([for u in local.user_data : strcontains(u, "WHITNEY_CONTROL_PORTS=\"\"") && strcontains(u, "WHITNEY_WORK_ROLES=\"\"") && strcontains(u, "WHITNEY_METRICS_PORTS=\"\"")])
+    error_message = "user_data must carry empty port maps"
+  }
+  assert {
+    condition     = strcontains(local.user_data["auth0"], "WHITNEY_ROLE='auth0'") && strcontains(local.user_data["authload7"], "WHITNEY_ROLE='authload7'")
+    error_message = "user_data must carry the host's own role"
+  }
+  assert {
+    condition     = length(output.roles.auths) == 4 && length(output.roles.authloads) == 8
+    error_message = "outputs auths and authloads must list the hosts"
+  }
+  assert {
+    condition     = output.roles.runner == null && output.roles.event == null && output.roles.db == null && output.roles.indexer == null && length(output.roles.execs) == 0
+    error_message = "the exec roles must be null or empty under auth"
+  }
+}
+
+run "auth_needs_loads" {
+  command = plan
+  variables {
+    layout     = "auth"
+    n_exec     = 0
+    n_auth     = 4
+    n_authload = 0
+    instance_types = {
+      runner   = "r8a.16xlarge"
+      exec     = "r8a.16xlarge"
+      db       = "r8a.16xlarge"
+      event    = "r8a.16xlarge"
+      indexer  = "r8a.16xlarge"
+      single   = "m8a.48xlarge"
+      auth     = "r8a.16xlarge"
+      authload = "r8a.16xlarge"
+    }
+  }
+  expect_failures = [var.n_authload]
+}
+
+run "auth_rejects_single_host" {
+  command = plan
+  variables {
+    layout      = "auth"
+    n_exec      = 0
+    n_auth      = 1
+    n_authload  = 1
+    single_host = true
+    instance_types = {
+      runner   = "r8a.16xlarge"
+      exec     = "r8a.16xlarge"
+      db       = "r8a.16xlarge"
+      event    = "r8a.16xlarge"
+      indexer  = "r8a.16xlarge"
+      single   = "m8a.48xlarge"
+      auth     = "r8a.16xlarge"
+      authload = "r8a.16xlarge"
+    }
+  }
+  expect_failures = [var.single_host]
+}
+
+run "auth_rejects_indexer" {
+  command = plan
+  variables {
+    layout     = "auth"
+    n_exec     = 0
+    n_auth     = 2
+    n_authload = 2
+    indexer    = true
+    instance_types = {
+      runner   = "r8a.16xlarge"
+      exec     = "r8a.16xlarge"
+      db       = "r8a.16xlarge"
+      event    = "r8a.16xlarge"
+      indexer  = "r8a.16xlarge"
+      single   = "m8a.48xlarge"
+      auth     = "r8a.16xlarge"
+      authload = "r8a.16xlarge"
+    }
+  }
+  expect_failures = [var.indexer]
+}
+
+run "auth_needs_servers" {
+  command = plan
+  variables {
+    layout     = "auth"
+    n_exec     = 0
+    n_auth     = 0
+    n_authload = 2
+    instance_types = {
+      runner   = "r8a.16xlarge"
+      exec     = "r8a.16xlarge"
+      db       = "r8a.16xlarge"
+      event    = "r8a.16xlarge"
+      indexer  = "r8a.16xlarge"
+      single   = "m8a.48xlarge"
+      auth     = "r8a.16xlarge"
+      authload = "r8a.16xlarge"
+    }
+  }
+  expect_failures = [var.n_auth]
+}
+
+run "auth_rejects_fractional_n_auth" {
+  command = plan
+  variables {
+    layout     = "auth"
+    n_exec     = 0
+    n_auth     = 1.5
+    n_authload = 2
+    instance_types = {
+      runner   = "r8a.16xlarge"
+      exec     = "r8a.16xlarge"
+      db       = "r8a.16xlarge"
+      event    = "r8a.16xlarge"
+      indexer  = "r8a.16xlarge"
+      single   = "m8a.48xlarge"
+      auth     = "r8a.16xlarge"
+      authload = "r8a.16xlarge"
+    }
+  }
+  expect_failures = [var.n_auth]
+}
+
+run "auth_requires_tmpfs" {
+  command = plan
+  variables {
+    layout     = "auth"
+    n_exec     = 0
+    n_auth     = 2
+    n_authload = 2
+    storage    = "ebs"
+    instance_types = {
+      runner   = "r8a.16xlarge"
+      exec     = "r8a.16xlarge"
+      db       = "r8a.16xlarge"
+      event    = "r8a.16xlarge"
+      indexer  = "r8a.16xlarge"
+      single   = "m8a.48xlarge"
+      auth     = "r8a.16xlarge"
+      authload = "r8a.16xlarge"
+    }
+  }
+  expect_failures = [var.storage]
 }

@@ -14,16 +14,50 @@ variable "ssh_key_name" {
   type = string
 }
 
-variable "operator_cidr" {
-  type = string
+# SSH is allowed from these only: one per outbound IP of the operator's site.
+variable "operator_cidrs" {
+  type = list(string)
+}
+
+# Two layouts, mutually exclusive. "exec": runner, event, db, optional indexer,
+# and n_exec exec hosts. "auth": n_auth auth0.. and n_authload authload0..
+# hosts only (n_exec is ignored; single_host and indexer must be off).
+variable "layout" {
+  type    = string
+  default = "exec"
+
+  validation {
+    condition     = contains(["exec", "auth"], var.layout)
+    error_message = "layout must be \"exec\" or \"auth\"."
+  }
 }
 
 variable "n_exec" {
   type = number
 
   validation {
-    condition     = var.n_exec >= 1
+    condition     = var.layout == "auth" || var.n_exec >= 1
     error_message = "n_exec must be at least 1."
+  }
+}
+
+variable "n_auth" {
+  type    = number
+  default = 0
+
+  validation {
+    condition     = var.layout != "auth" || (var.n_auth >= 1 && floor(var.n_auth) == var.n_auth)
+    error_message = "n_auth must be a whole number >= 1 with layout = \"auth\"."
+  }
+}
+
+variable "n_authload" {
+  type    = number
+  default = 0
+
+  validation {
+    condition     = var.layout != "auth" || (var.n_authload >= 1 && floor(var.n_authload) == var.n_authload)
+    error_message = "n_authload must be a whole number >= 1 with layout = \"auth\"."
   }
 }
 
@@ -35,6 +69,11 @@ variable "storage" {
   validation {
     condition     = contains(["tmpfs", "ebs", "nvme"], var.storage)
     error_message = "storage must be \"tmpfs\", \"ebs\", or \"nvme\"."
+  }
+
+  validation {
+    condition     = var.layout != "auth" || var.storage == "tmpfs"
+    error_message = "storage must be \"tmpfs\" with layout = \"auth\" (auth hosts have no data volume)."
   }
 }
 
@@ -100,11 +139,21 @@ variable "ebs_throughput_mibps" {
 variable "indexer" {
   type    = bool
   default = false
+
+  validation {
+    condition     = var.layout != "auth" || !var.indexer
+    error_message = "indexer must be false with layout = \"auth\"."
+  }
 }
 
 variable "single_host" {
   type    = bool
   default = false
+
+  validation {
+    condition     = var.layout != "auth" || !var.single_host
+    error_message = "single_host must be false with layout = \"auth\"."
+  }
 }
 
 variable "instance_types" {
@@ -113,6 +162,11 @@ variable "instance_types" {
   validation {
     condition     = alltrue([for k in ["runner", "exec", "db", "event", "indexer", "single"] : contains(keys(var.instance_types), k)])
     error_message = "instance_types needs keys runner, exec, db, event, indexer, single."
+  }
+
+  validation {
+    condition     = var.layout != "auth" || alltrue([for k in ["auth", "authload"] : contains(keys(var.instance_types), k)])
+    error_message = "instance_types needs keys auth and authload with layout = \"auth\"."
   }
 }
 

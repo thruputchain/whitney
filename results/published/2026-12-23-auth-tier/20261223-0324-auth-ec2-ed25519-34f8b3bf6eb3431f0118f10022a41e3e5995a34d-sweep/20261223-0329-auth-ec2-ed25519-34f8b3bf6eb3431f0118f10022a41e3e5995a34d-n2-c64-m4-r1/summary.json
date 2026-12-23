@@ -1,0 +1,117 @@
+{
+  "point": {
+    "n": 2,
+    "k": 64,
+    "m": 4
+  },
+  "window": [
+    1797996577.7892516,
+    1797996605.789175
+  ],
+  "txs_per_s": 5830752.0,
+  "per_server": {
+    "auth0": {
+      "txs_per_s": 2948369.0666666664,
+      "busy_cores": 63.88475091963656,
+      "us_per_tx": 21.66782701728134,
+      "peak_rx_gbps": 5.48531060736,
+      "mean_rx_gbps": 5.466494624914286,
+      "rx_interface": "enp55s0"
+    },
+    "auth1": {
+      "txs_per_s": 2882382.9333333336,
+      "busy_cores": 63.879915069913054,
+      "us_per_tx": 22.162188906676285,
+      "peak_rx_gbps": 5.37573277696,
+      "mean_rx_gbps": 5.342990382811428,
+      "rx_interface": "enp55s0"
+    }
+  },
+  "loads": {
+    "authload0": {
+      "txs_per_s": 1461032.5333333334,
+      "cpu_cores": 1.0610327723666666,
+      "peak_tx_gbps": 2.79807172608,
+      "mean_tx_gbps": 2.7132445725257144,
+      "p50_us": 20669.147,
+      "p99_us": 56119.273,
+      "tx_interface": "enp55s0"
+    },
+    "authload1": {
+      "txs_per_s": 1454306.1333333333,
+      "cpu_cores": 1.0912187913333333,
+      "peak_tx_gbps": 2.79807500288,
+      "mean_tx_gbps": 2.702958802651428,
+      "p50_us": 20771.868,
+      "p99_us": 56576.759,
+      "tx_interface": "enp55s0"
+    },
+    "authload2": {
+      "txs_per_s": 1457463.4666666666,
+      "cpu_cores": 1.0952057951666667,
+      "peak_tx_gbps": 2.79318945792,
+      "mean_tx_gbps": 2.7105347437714284,
+      "p50_us": 20748.282,
+      "p99_us": 56246.219,
+      "tx_interface": "enp55s0"
+    },
+    "authload3": {
+      "txs_per_s": 1457949.8666666667,
+      "cpu_cores": 1.1183790360666668,
+      "peak_tx_gbps": 2.802139136,
+      "mean_tx_gbps": 2.7055393733485715,
+      "p50_us": 20751.442,
+      "p99_us": 56261.16,
+      "tx_interface": "enp55s0"
+    }
+  },
+  "busy_cores_mean": 63.882332994774806,
+  "us_per_tx_mean": 21.915007961978812,
+  "peak_rx_gbps_max": 5.48531060736,
+  "load_cpu_cores": 4.365836394933334,
+  "peak_tx_gbps_max": 2.802139136,
+  "worst_load_p50_us": 20771.868,
+  "worst_load_p99_us": 56576.759,
+  "failed_txs": 0,
+  "load_start_skew_s": 7.7e-05,
+  "ena": {
+    "auth0": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "auth1": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload0": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload1": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload2": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload3": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    }
+  },
+  "load_headroom": "shown",
+  "load_headroom_reason": null
+}

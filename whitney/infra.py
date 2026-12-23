@@ -7,12 +7,13 @@ import re
 import shlex
 import shutil
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
 from whitney.awscreds import env_prefix
-from whitney.config import Scenario, ScenarioError
+from whitney.config import Scenario, ScenarioError, auth_cluster_size
 from whitney.proc import CommandError, CommandTimeout, EnvOverride, Exec, redact
 from whitney.remote import wait_ready
 
@@ -37,13 +38,20 @@ X8AEDZ_ZONES = {"us-west-2": ("us-west-2a", "us-west-2b")}
 
 @dataclass
 class Cluster:
-    roles: dict  # tofu output "roles": runner, event, db, indexer, execs
+    roles: dict  # tofu output "roles": runner, event, db, indexer, execs, auths, authloads
     workdir: Path
     placement_group: str = ""
     ssh_identity: Path | None = None
+    # remote.open_ssh_control: the dir of the ssh master sockets (one
+    # connection per host, reused); None: a new connection per call.
+    ssh_control: Path | None = None
 
     def hosts(self) -> dict[str, str]:
-        """Every distinct host as name -> public IP, runner first."""
+        """Every distinct host as name -> public IP, runner first. An auth
+        cluster has auth0.. and authload0.. only."""
+        if self.roles.get("auths") or self.roles.get("authloads"):
+            return ({f"auth{i}": h["public_ip"] for i, h in enumerate(self.roles["auths"])}
+                    | {f"authload{i}": h["public_ip"] for i, h in enumerate(self.roles["authloads"])})
         named = [("runner", self.roles["runner"]), ("event", self.roles["event"]),
                  ("db", self.roles["db"]), ("indexer", self.roles.get("indexer"))]
         named += [(f"exec{i}", e) for i, e in enumerate(self.roles["execs"])]
@@ -90,6 +98,10 @@ def _minutes(seconds: float) -> str:
 def host_types(s: Scenario, n_exec: int) -> dict[str, str]:
     """tofu host name -> instance type, as infra/main.tf lays them out."""
     t = s.instance_types
+    if s.kind == "auth":
+        n_auth, n_load = auth_cluster_size(s)
+        return ({f"auth{i}": t["auth"] for i in range(n_auth)}
+                | {f"authload{i}": t["authload"] for i in range(n_load)})
     if s.single_host:
         return {"single": t["single"]}
     hosts = {"runner": t["runner"], "event": t["event"], "db": t["db"]}
@@ -186,11 +198,11 @@ def new_tofu_workdir(out_root: Path, run_id: str) -> Path:
 
 
 def apply_cluster(s: Scenario, n_exec: int, archive_url: str, sha: str, workdir: Path, ex: Exec,
-                  *, ssh_key_name: str, operator_cidr: str, max_lifetime_minutes: int,
+                  *, ssh_key_name: str, operator_cidrs: Sequence[str], max_lifetime_minutes: int,
                   ssh_identity: Path | None = None, tofu_env: EnvOverride | None = None,
                   instance_create_timeout: str = INSTANCE_CREATE_TIMEOUT,
                   apply_timeout: str | None = None,
-                  ready_timeout: int = READY_TIMEOUT) -> Cluster:
+                  ready_timeout: int = READY_TIMEOUT, remote_write=None) -> Cluster:
     """tofu apply in workdir, then wait until every host is ready.
 
     Each host powers off, and so terminates, max_lifetime_minutes after boot.
@@ -200,14 +212,21 @@ def apply_cluster(s: Scenario, n_exec: int, archive_url: str, sha: str, workdir:
     trouble and that deadline raise CapacityError; the caller destroys.
     """
     require_placement(s)
-    if n_exec < 1:
+    auth = s.kind == "auth"
+    if auth:
+        if remote_write is not None:
+            raise ScenarioError("remote-write metrics are not supported for kind auth "
+                                "(no Vector on auth hosts)")
+        n_auth, n_load = auth_cluster_size(s)
+        n_exec = 0  # the auth layout has no exec hosts
+    elif n_exec < 1:
         raise ValueError(f"n_exec must be >= 1, got {n_exec}")
     tfvars = {
         "region": s.region,
         "availability_zone": s.availability_zone,
         "ami_id": s.ami_id,
         "ssh_key_name": ssh_key_name,
-        "operator_cidr": operator_cidr,
+        "operator_cidrs": list(dict.fromkeys(operator_cidrs)),  # EC2 refuses a repeated rule
         "n_exec": n_exec,
         "storage": s.storage,
         "ebs_volume_type": s.ebs_volume_type,
@@ -224,6 +243,8 @@ def apply_cluster(s: Scenario, n_exec: int, archive_url: str, sha: str, workdir:
         "instance_create_timeout": instance_create_timeout,
         "max_retries": MAX_RETRIES,
     }
+    if auth:
+        tfvars.update({"layout": "auth", "n_auth": n_auth, "n_authload": n_load})
     fd = os.open(workdir / TFVARS, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(tfvars, f, indent=2)

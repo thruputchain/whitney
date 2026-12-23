@@ -13,10 +13,13 @@
 #     libsnappy1v5) installed, ldd bin/* has no "not found";
 #   - znver4 archives only: bin/whitney-runner with no args prints "Usage:"
 #     and exits non-zero. A znver5 archive is not executed here, because
-#     the builder is Zen 4; it first runs on the Zen 5 EC2 hosts.
+#     the builder is Zen 4; it first runs on the Zen 5 EC2 hosts;
+#   - znver4 archives only: whitney-auth-server --help and whitney-auth-load
+#     --help exit 0.
 set -euo pipefail
 
-BINARIES=(whitney-runner control_server control_cli hog-exec hog-db hog-event hog-indexer)
+BINARIES=(whitney-runner control_server control_cli hog-exec hog-db hog-event hog-indexer
+  whitney-auth-server whitney-auth-load hog_auth_bench)
 CONTRACTS=(simple_wallet itc_erc20 genesis_root)
 MANIFEST_KEYS=(hogd_ref hogd_ref_is_tag hogd_commit whitney_src_hash hogd_git_hash
   whitney_commit build_flags toolchain_image_digest toolchain built_at arch)
@@ -102,6 +105,10 @@ if [ "$RUN_EXEC" = 1 ]; then
   [ "$rc" -ne 0 ] || { echo "whitney-runner exited 0 with no args"; exit 11; }
   echo "$out" | grep "Usage:" || { echo "no Usage: line"; echo "$out" | tail -5; exit 12; }
   echo "whitney-runner usage: ok (rc=$rc)"
+  for b in whitney-auth-server whitney-auth-load; do
+    "/w/bin/$b" --help >/dev/null || { echo "$b --help failed"; exit 13; }
+  done
+  echo "auth tier --help: ok"
 else
   echo "skip: run check ($ARCH archive needs a Zen 5 host)"
 fi

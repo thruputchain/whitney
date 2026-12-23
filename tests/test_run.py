@@ -655,3 +655,28 @@ def test_exec_plan():
         {"exec0": ["0-7", "8-15"], "exec1": ["0-7", "8-15"]}
     with pytest.raises(ValueError, match="exec_per_l3 needs the run's exec cores"):
         exec_plan(["exec0"], None, {"exec0": groups})
+
+
+def _no_disk(monkeypatch):
+    def broken(*a, **kw):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr("whitney.run.write_text_atomic", broken)
+
+
+def test_cleanup_note_write_error_raises_on_a_normal_path(tmp_path, monkeypatch):
+    from whitney.run import add_cleanup
+    _no_disk(monkeypatch)
+    with pytest.raises(OSError, match="No space left"):
+        add_cleanup(tmp_path, ["orphan i-0abc terminated"])
+
+
+def test_cleanup_note_write_error_is_logged_while_an_interrupt_unwinds(tmp_path, monkeypatch,
+                                                                      capsys):
+    from whitney.run import add_cleanup
+    _no_disk(monkeypatch)
+    with pytest.raises(KeyboardInterrupt):
+        try:
+            raise KeyboardInterrupt
+        finally:
+            add_cleanup(tmp_path, ["orphan i-0abc terminated"])
+    assert "cannot add cleanup notes" in capsys.readouterr().err

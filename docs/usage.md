@@ -63,6 +63,7 @@ The files in `scenarios/` are the published scenarios, the signature-scheme comp
 | `exec-cores-l3-pq-mldsa-portable` | The same with portable verification (`mldsa_portable = true`), as `hogd`'s `x86-64-v2` release runs it, at K = 8, 32 and 64 only. |
 | `ec2-smoke-single` | Smoke test: every role on one `m8a.2xlarge`, tiny workload. |
 | `ec2-smoke-multi` | Smoke test: every host `r8a.large`, `ebs` storage with a 20 GiB gp3 volume, tiny workload. |
+| `auth-ec2-ed25519`, `auth-ec2-mldsa65` | The auth tier (`kind = "auth"`): `whitney-auth-server` on N hosts under `whitney-auth-load` on M hosts, every host `r8a.16xlarge`. See [Auth tier (EC2)](#auth-tier-ec2). |
 
 The `-pq-` scenarios are not published yet. For 10,000 accounts, add `--set accounts=10000 --set 'name="<scenario>-wide"'`. The `hogd_ref` of an ML-DSA scenario must have the `simple_wallet_mldsa` contract. Keep ML-DSA blocks under about 575,000 txs ([methodology](methodology.md#signature-schemes)).
 
@@ -134,6 +135,7 @@ uv run whitney run scenarios/exec-scaling-l3.toml --n 4 --cores 64 \
 One scenario at one executor count, on a fresh cluster. Options:
 
 - `--cores <K>`: limit `hog-exec` to K cores per executor host. Scenarios with `exec_cores` need it, and others refuse it.
+- `--operator-cidr <cidr>`: the hosts take SSH only from this CIDR. Repeat it for each outbound IP of your site. A site with two links can pick the link by destination address, so some hosts see one IP and some the other. A host that takes no SSH 5 minutes after the first host of its instance type is ready fails the cluster.
 - `--archive <path>`: use a prebuilt archive and skip the build.
 - `--arch znver5|znver4`: the build arch when no archive is given.
 - `--runner-timeout <seconds>`: kill `whitney-runner` after this time. Default 7,200.
@@ -184,9 +186,15 @@ git add -f results/published/<name>
 
 - **What it keeps:** the run files that define the result (scenario, manifest, status, trials, runner log, roles, host facts, exec setup), and `sweep.json`.
 - **What it leaves out:** `sar`, daemon logs, raw metrics, and `aws.json`.
-- **Placeholders:** IP addresses, EC2 host names, bucket names, S3 URLs, home paths, ARNs, and the SSH key name are replaced with placeholders (`<ip>`, `<host>`, `<bucket>`, `<s3-url>`, `<home>`, `<arn>`, `<key-name>`). In JSON files only strings change, and numbers stay byte for byte.
-- **Summary and index:** it makes the summary and chart again from the copy, and writes `INDEX.md` with the build, settings, run counts, summary, and chart of each sweep.
-- **Final scan:** it scans the copy for private details and writes nothing if it finds one.
+- **Placeholders:** IP addresses (v4 and v6), EC2 host and DNS names, instance ids, bucket names, S3 URLs, home paths, ARNs, the SSH key name, and the SSH identity file are replaced with placeholders (`<ip>`, `<host>`, `<instance-id>`, `<bucket>`, `<s3-url>`, `<home>`, `<arn>`, `<key-name>`, `<ssh-identity>`). Under `/home`, a path keeps only what follows its first dot dir (`<home>/.ssh/...`), or becomes `<path>`: a home can be more than one level down, so no user name is left. In JSON files only string values change: keys, numbers, and layout stay byte for byte.
+- **`command.txt` is built, not redacted:** the `whitney` line is parsed with the CLI's own parser and written again. Only numbers (`--max-hours`, `--seed`, ...), choices (`--arch`, `--aws-creds`), `--set` values of scenario fields made of plain characters, a Whitney archive's file name (`whitney-<...>.tar.gz`, under `.whitney-cache/` as given), and the scenario are kept. The scenario is kept as given when it is `scenarios/<name>.toml` of a committed scenario, as its file name when that is a committed scenario's, and is `<scenario>` otherwise. Every other value is a placeholder (`<bucket>`, `<key-name>`, `<ssh-identity>`, `<ip>/<prefix>`, `<url>`, `<archive>`, `<value>`), and an unknown argument is `<arg>`. The `runner` line is kept when every word of it is plain, else it is `runner: <not published>`.
+- **Failures are categories:** the `error` of `status.json`, and `abort_reason` and the cleanup notes of `sweep.json`, are published as their categories (`load failed`, `server not ready`, `collect timeout`, `cluster dirty`, `orphan check failed`, ...; `failed (details in the local run dir)` for an error no category names), never as their text: an error can quote a command line, a path, or a host's output. The auth summaries list failed runs the same way.
+- **Recorded values:** before it writes anything, `publish` collects the private values the source dirs themselves record, whatever they look like, from the raw text of every file (also files it leaves out, or that do not parse): every address and host name (host facts, the `sar` host column, load results, a host name key at any depth), IPv6 addresses and instance ids also inside a longer word, account ids (also inside any bucket name), bucket names, the full AWS caller of `aws.json`, the dir names of any path under `/home` (user names at any depth), and, from the parsed `whitney` command in `command.txt`, the values of `--bucket`, `--ssh-key-name`, `--ssh-identity` (with its file name and dir names), `--operator-cidr`, the host of `--metrics-remote-write`, and every dir name of a path argument (`--archive ../confidential/a.tar.gz` too). A value with `<`, `>`, or non-ASCII letters in it is collected like any other: only Whitney's own placeholders are skipped. Each is replaced wherever it appears, also inside a longer word. None of this depends on who publishes.
+- **Refusal:** a private value shorter than 4 characters, or too common to replace safely (`ubuntu`, `root`, a role name, ...), stops `publish` before it writes anything, for example `cannot publish safely: --ssh-key-name value 'qz' is too short to scrub`. Rename it and run the sweep again, or publish by hand.
+- **Summary and index:** it makes the summary and chart again from the copy, and writes `INDEX.md` with the build, settings, run counts, summary, and chart of each sweep. It refuses when a summary made from the copy differs from the one made from the source dir: publishing changes only text.
+- **Final scan:** it scans the copy, file and dir names and text, `INDEX.md` and the summaries and charts too, for private details, and for every recorded value as a plain substring (case ignored), and writes nothing if it finds one. Keys are never rewritten, so a private value that is part of a JSON key (an SSH key named `mean` is in `busy_cores_mean`) stops `publish` here instead of changing a measurement.
+- **Index:** `INDEX.md` names only the files Whitney itself leaves out (`aws.json`, `daemon-logs/`, `metrics/`, `sar/`) and counts any other: a file name could be private.
+- **Auth sweeps:** see [Publish auth sweeps](#publish-auth-sweeps).
 
 Read the copy before you commit it.
 
@@ -199,6 +207,7 @@ Whitney prints no prices; check the On-Demand prices for your region.
 | `exec-scaling-l3` sweep | 8 `r8a.16xlarge` and 3 `r8a.24xlarge`, about 20 minutes per repetition. |
 | `exec-cores-l3` sweep | 4 `r8a.16xlarge`, about 7 minutes per repetition. |
 | `whitney run --n N` | N executor hosts and 3 support hosts (4 with the indexer). |
+| `auth-ec2-*` sweep | 6 `r8a.16xlarge` (2 auth, 4 load), about 10 minutes per repetition. |
 
 **Always destroy your clusters.**
 
@@ -281,6 +290,120 @@ A run dir is named `<YYYYMMDD-HHMM>-<scenario>-<hogd_ref>-n<N>-r<rep>`, or `...-
 | `aws.json` | The credential mode and the caller, without the account ID. |
 
 Failed runs stay in the results. An interrupted run is recorded as failed (`interrupted: ...`), and Whitney spends up to 60 s collecting what is there before it destroys the cluster.
+
+## Auth tier (EC2)
+
+An auth scenario (`kind = "auth"`) runs the auth tier on its own: `whitney-auth-server` (the `hogd` auth server with a warm cache) on N auth hosts, driven by `whitney-auth-load` on M load hosts. [methodology.md](methodology.md#auth-tier) says what is measured. `auth_points` lists the points as `[N, K, M]`: N auth hosts, K server cores (`taskset -c 0-<K-1>`; a point fails before its server and load units start if an auth host has fewer than K CPUs), M load hosts. The shipped points are a K sweep at N = 1, M = 2 (`[1, 8, 2]` to `[1, 64, 2]`), `[1, 64, 4]`, which is the load headroom check against `[1, 64, 2]`, and N scaling from `[1, 64, 4]` to `[2, 64, 4]`. N scaling is measured to 2 auth hosts. Each repetition is a fresh cluster of max N auth hosts and max M load hosts (6 hosts for the shipped points), and runs every point in random order. There is no `whitney run` for auth scenarios.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `auth_points` | the 6 points above (18 runs per scheme at 3 repetitions) | `[N, K, M]` per point. K is 1 to 64. M must divide `auth_connections` and `auth_in_flight`. |
+| `auth_connections` | `16` | Connections per server, split evenly over the M load hosts. |
+| `auth_in_flight` | `1024` | Calls in flight per server, split the same way. |
+| `auth_batch` | `64` | Transactions per call. |
+| `auth_pattern` | `"cycle"` | `cycle` or `fixed`: which corpus transactions each call sends. |
+| `auth_warmup`, `auth_seconds` | `5`, `30` | Warm-up and timed seconds of each load. `auth_seconds` is at least 10: the window loses 1 s at each end and needs two server reports. |
+| `auth_accounts` | `16384` | Corpus accounts. Servers and loads get the same value and `--scheme`. |
+
+To run both schemes and make the report (fill in the `<...>` values; `--archive <path>` skips the build):
+
+```sh
+uv run whitney sweep scenarios/auth-ec2-ed25519.toml --set 'hogd_ref="<tag>"' \
+  --set 'availability_zone="<zone>"' --set 'ami_id="<ami>"' \
+  --bucket <bucket> --ssh-key-name <key-pair> --operator-cidr <your-ip>/32 \
+  --ssh-identity ~/.ssh/<key>.pem --max-hours 0.75 \
+  --budget-usd <usd> --usd-per-instance-hour <usd>
+uv run whitney sweep scenarios/auth-ec2-mldsa65.toml --set 'hogd_ref="<tag>"' \
+  --set 'availability_zone="<zone>"' --set 'ami_id="<ami>"' \
+  --bucket <bucket> --ssh-key-name <key-pair> --operator-cidr <your-ip>/32 \
+  --ssh-identity ~/.ssh/<key>.pem --max-hours 0.75 \
+  --budget-usd <usd-left> --usd-per-instance-hour <usd>
+uv run whitney auth-report results/<ed25519-sweep> results/<mldsa65-sweep> --out results/<report>
+```
+
+A failed point is recorded and the sweep goes on. Each point fails on its own: a server that never prints its ready line, dies, or prints `cache_miss`; a load that fails, abandons calls, or has failed txs; a unit whose result is not `success`; no measurement window; no `sar` samples in the window; fewer than two server reports in the window. The error and the stderr tail of the role it names are in `status.json`.
+
+### Budget and cleanup
+
+- **`--budget-usd <usd>` with `--usd-per-instance-hour <usd>`** (auth sweeps only): a planning guard, not a hard cap. It is an estimate, checked before each repetition (the spend so far, plus the larger of the last cluster's cost and the plan's 11 minutes) and before each point (the spend so far, the live cluster's cost, one more point, and the planned destroy of the cluster, which it reserves). When the estimate passes the budget, the sweep stops, destroys the cluster, and records `"abort_reason": "budget"`. A stalled host can still make the real spend pass the budget.
+- **`--budget-usd` covers one `whitney sweep` only:** each sweep counts only its own clusters. For several sweeps under one cap (the smoke, both schemes, any rerun), give each one the cap minus the `budget.spent_usd` of every earlier sweep's `sweep.json`, the smoke and reruns included (`<usd-left>` above). A sweep that stopped early has its spend there too.
+
+- **`--max-hours` is the hard backstop:** each host's own shutdown timer powers it off and terminates it that long after boot, whatever happens to Whitney. `0.75` fits the shipped points.
+- **`--keep` cannot go with `--budget-usd`:** a kept cluster goes on costing after the sweep.
+- **An interrupted auth sweep always destroys its cluster**, also with `--keep`, and so does a repetition whose cluster is dirty (units of a point could not be confirmed stopped). A dirty cluster ends its repetition: its other points are recorded as failed, not run.
+
+`sweep.json` records each cluster's hosts, create-to-destroy time and estimated cost under `budget`.
+
+### Rerun a failed repetition
+
+Rerun a failed repetition whole: a new sweep with `repetitions = 1` (`--set repetitions=1`: a fresh cluster, every point), then leave the old repetition out of the report with `--exclude <sweep dir>:<rep>`:
+
+```sh
+uv run whitney sweep scenarios/auth-ec2-mldsa65.toml --set repetitions=1 --set 'hogd_ref="<tag>"' \
+  --set 'availability_zone="<zone>"' --set 'ami_id="<ami>"' \
+  --bucket <bucket> --ssh-key-name <key-pair> --operator-cidr <your-ip>/32 \
+  --ssh-identity ~/.ssh/<key>.pem --max-hours 0.75 \
+  --budget-usd <usd-left> --usd-per-instance-hour <usd>
+uv run whitney auth-report results/<ed25519-sweep> results/<mldsa65-sweep> \
+  results/<mldsa65-rerun-sweep> --exclude results/<mldsa65-sweep>:2 --out results/<report>
+```
+
+The report refuses more ok runs of a point than the scenario's `repetitions`, and an `--exclude` that matches no run.
+
+### Report
+
+`whitney auth-report <sweep dir>... --out <dir>` writes `auth-summary.csv`, `auth-summary.md` (and prints it), `auth-scaling.svg` and `auth-scaling.png`. `whitney summarize <auth sweep dir>` and `whitney chart <auth sweep dir>` write the same files into the sweep dir; auth results take no `--batch-size`.
+
+The report pools runs per scheme. All ok runs of a scheme must share the archive, the auth and load instance types, and every `auth_*` load setting; the error names the setting and the runs. One row per scheme and point:
+
+- `ok_runs`, `failed_runs`: failed runs are listed under the table with their error, and are not used.
+- `median_tps`, `min_tps`, `max_tps`: the headline is the median of the per-repetition tx/s, the band their min and max. `per_rep_tps` lists them.
+- `busy_cores`, `us_per_tx`: the mean over the auth hosts.
+- `server_rx_gbps`: the highest auth host's mean receive rate. `rx_bytes_per_tx`: all auth hosts' receive bytes per second over tx/s.
+- `load_tx_gbps`: the highest load host's mean send rate. `load_cpu_cores`: summed over the load hosts.
+- `worst_p50_us`, `worst_p99_us`: the worst load host in the worst repetition.
+- `ena_*`: the network allowance counter increases, summed over the hosts of the point, in the worst repetition.
+- `load_headroom`: `shown` or `not shown`, with the reasons under the table (see [methodology](methodology.md#load-headroom)), and the paired `[1, 64, 4]` against `[1, 64, 2]` comparison.
+
+Each column other than tx/s, latency and the counters is the median over the ok repetitions. The chart has both schemes: tx/s against K at N = 1 (left), and against N at K = 64 (right), each scheme at its own M (the M with the most points there, the largest tied M on a tie: M = 2 in the K panel and M = 4 in the N panel for the shipped points), the band, a dashed network cap per scheme (30 Gbps × N / the scheme's mean `rx_bytes_per_tx`), and an × at the baseline for each point with failed runs. A cap more than 1.5 times the panel's highest band is still drawn but stays off the y-axis, and the panel names its value in a note: "Ed25519 network cap ≈ ... tx/s per auth host, off scale". Points at another M (`[1, 64, 2]` in the N panel, `[1, 64, 4]` in the K panel, or an extra one such as `[1, 64, 8]`) are in the table only.
+
+### Auth run dirs
+
+An auth run dir is named `<YYYYMMDD-HHMM>-<scenario>-<hogd_ref>-n<N>-c<K>-m<M>-r<rep>`. The files are keyed by role (`auth0`.., `authload0`..), never by address:
+
+| File | Content |
+|---|---|
+| `status.json`, `scenario.resolved.toml`, `manifest.json`, `archive.sha256`, `command.txt`, `aws.json` | As in an exec run. The manifest also has `whitney_checkout`: the commit and dirty state of the Whitney checkout that ran the sweep. |
+| `summary.json` | The point, the measurement window, and per role and in total: tx/s, busy cores, us/tx, rx and tx Gbps, load CPU, p50 and p99, ENA deltas, and `load_headroom` with `load_headroom_reason`. |
+| `server-<role>.jsonl`, `server-<role>.err` | Each server's ready, report and stop lines, and its stderr. |
+| `load-<role>.json`, `load-<role>.err` | Each load's result JSON, and its stdout and stderr together. |
+| `units.json` | Each systemd unit's `Result` and `ExecMainStatus`. |
+| `ena.json` | ENA allowance counters per role, before and after the loads, and the deltas. |
+| `sar/<role>.csv`, `sar/<role>.bin` | Network samples from `sadf -d -U` (epoch seconds), and the raw `sar` file. |
+| `host-facts/<role>.json` | Instance facts, including the NIC. |
+
+### Publish auth sweeps
+
+```sh
+uv run whitney publish results/<ed25519-sweep> results/<mldsa65-sweep> --out results/published/<name>
+```
+
+With a rerun, publish it too and give the same `--exclude` as the report:
+
+```sh
+uv run whitney publish results/<ed25519-sweep> results/<mldsa65-sweep> results/<mldsa65-rerun-sweep> \
+  --exclude results/<mldsa65-sweep>:2 --out results/published/<name>
+```
+
+`publish` keeps the files above except `aws.json`, `sar/<role>.bin`, and the `.err` files (free text: `status.json` keeps the failure category), with the same placeholders and recorded-value check as for exec runs (see [Publish](#publish)), and makes each sweep's auth summary and chart again from the copy. It publishes less raw text than the run dir has:
+
+- **Host facts:** only `role`, `instance_type`, `kernel`, `cpu_model`, `cpus` (from `lscpu`), `mem_total_kb`, `nic`, and `ethtool_l`.
+- **`sar/<role>.csv`:** the host name column is the role.
+- **A file that does not parse** (for example a load result cut off in a failed run) is left out, never copied, and `INDEX.md` names it. The run is still counted and listed; a `status.json` that does not parse is published as a failed run's (`unreadable status.json`).
+
+Its `INDEX.md` lists each auth sweep's settings, the files it published (never the names of files it left out), and the command to run it again, with the sweep's own `--max-hours` as it was given (or a note when its `command.txt` has none). Two sweep dirs with the same name are an error, in `publish` and in `auth-report`. The summaries are keyed by role, so the copy gives the same tables as the original.
+
+`--exclude <sweep dir>:<rep>` leaves a repetition out of the summaries, as in `auth-report`; its files are still published, `INDEX.md` records the exclusion in that sweep's section, and the sweep's `excluded.json` lists the excluded reps (`{"reps": [2]}`), so the summaries can be rebuilt from the published files. With two or more auth sweeps, `publish` also writes their combined `auth-summary.{csv,md}` and `auth-scaling.{svg,png}` (both schemes in one chart, the exclusions applied) at the top of the copy, and `INDEX.md` gives the `auth-report` command that makes them from the published sweep dirs. An `--exclude` that names no published auth sweep, or no run of it, is an error.
 
 ## Known limits
 

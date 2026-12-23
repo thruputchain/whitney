@@ -1,0 +1,106 @@
+{
+  "seed": 213088896,
+  "order": [
+    [
+      [
+        1,
+        16,
+        2
+      ],
+      [
+        1,
+        32,
+        2
+      ],
+      [
+        2,
+        64,
+        4
+      ],
+      [
+        1,
+        64,
+        4
+      ],
+      [
+        1,
+        64,
+        2
+      ],
+      [
+        1,
+        8,
+        2
+      ]
+    ]
+  ],
+  "scenario": "auth-ec2-mldsa65",
+  "hogd_ref": "34f8b3bf6eb3431f0118f10022a41e3e5995a34d",
+  "archive_sha256": "c6da1add92dbae5ae7108c7c9533b9e7d56a724d1857511b39d1ccc52be783ea",
+  "aborted": false,
+  "abort_reason": null,
+  "cleanup": [],
+  "runs": [
+    {
+      "run_dir": "20261223-0318-auth-ec2-mldsa65-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c16-m2-r1",
+      "n": 1,
+      "cores": 16,
+      "m": 2,
+      "rep": 1,
+      "status": "ok"
+    },
+    {
+      "run_dir": "20261223-0319-auth-ec2-mldsa65-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c32-m2-r1",
+      "n": 1,
+      "cores": 32,
+      "m": 2,
+      "rep": 1,
+      "status": "ok"
+    },
+    {
+      "run_dir": "20261223-0320-auth-ec2-mldsa65-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n2-c64-m4-r1",
+      "n": 2,
+      "cores": 64,
+      "m": 4,
+      "rep": 1,
+      "status": "ok"
+    },
+    {
+      "run_dir": "20261223-0320-auth-ec2-mldsa65-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c64-m4-r1",
+      "n": 1,
+      "cores": 64,
+      "m": 4,
+      "rep": 1,
+      "status": "ok"
+    },
+    {
+      "run_dir": "20261223-0321-auth-ec2-mldsa65-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c64-m2-r1",
+      "n": 1,
+      "cores": 64,
+      "m": 2,
+      "rep": 1,
+      "status": "ok"
+    },
+    {
+      "run_dir": "20261223-0322-auth-ec2-mldsa65-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c8-m2-r1",
+      "n": 1,
+      "cores": 8,
+      "m": 2,
+      "rep": 1,
+      "status": "ok"
+    }
+  ],
+  "budget": {
+    "usd": 68.8,
+    "usd_per_instance_hour": 5.11,
+    "spent_usd": 3.84,
+    "clusters": [
+      {
+        "rep": 1,
+        "hosts": 6,
+        "seconds": 450.6,
+        "usd": 3.84
+      }
+    ]
+  }
+}
