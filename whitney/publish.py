@@ -35,6 +35,7 @@ from typing import NamedTuple
 
 from whitney.auth_results import (AuthRun, load_auth_runs, run_kind, summarize_auth, tree_kind,
                                   write_auth_summary)
+from whitney.auth_summary import lscpu_cpus, lscpu_field
 from whitney.config import ScenarioError, _key, _val, fields_for, load_scenario
 from whitney.proc import redact as redact_url_queries
 from whitney.results import Run, load_runs, summarize, write_summary
@@ -57,7 +58,8 @@ AUTH_ROLE_FILES = re.compile(r"^(?:host-facts/(?:auth|authload)\d+\.json"
                              r"|server-auth\d+\.jsonl"
                              r"|load-authload\d+\.json)$")
 # The keys of a published auth host-facts file (_auth_facts).
-AUTH_FACTS = ("role", "instance_type", "kernel", "cpu_model", "mem_total_kb", "nic", "ethtool_l")
+AUTH_FACTS = ("role", "instance_type", "kernel", "cpu_model", "cpus", "mem_total_kb", "nic",
+              "ethtool_l")
 # What an exec run dir or sweep dir leaves out that INDEX.md names; any
 # other file left out is only counted (its name could be private).
 _KNOWN_LEFT_OUT = ("aws.json", "daemon-logs/", "metrics/", "sar/")
@@ -931,19 +933,6 @@ def copy_redacted(src: Path, dst: Path, rec: Recorded | None = None,
     dst.write_text(out, errors="surrogateescape")
 
 
-def _lscpu_model(doc: object) -> str | None:
-    """The "Model name" of lscpu -J output (entries may nest as children)."""
-    if isinstance(doc, dict):
-        if doc.get("field") == "Model name:" and isinstance(doc.get("data"), str):
-            return doc["data"]
-        doc = list(doc.values())
-    if isinstance(doc, list):
-        for x in doc:
-            if (found := _lscpu_model(x)) is not None:
-                return found
-    return None
-
-
 def _auth_facts(text: str) -> str:
     """An auth host-facts file cut to AUTH_FACTS: nothing that names the host
     (no uname host name, addresses, ids, or mounts)."""
@@ -953,7 +942,8 @@ def _auth_facts(text: str) -> str:
     mem = doc.get("meminfo", {}).get("MemTotal") if isinstance(doc.get("meminfo"), dict) else None
     out = {"role": doc.get("role"), "instance_type": doc.get("instance_type"),
            "kernel": uname[2] if len(uname) > 2 else None,
-           "cpu_model": _lscpu_model(doc.get("lscpu")),
+           "cpu_model": lscpu_field(doc.get("lscpu"), "Model name:"),
+           "cpus": lscpu_cpus(doc.get("lscpu")),
            "mem_total_kb": mem if isinstance(mem, int) else None,
            "nic": doc.get("nic"), "ethtool_l": doc.get("ethtool_l")}
     return json.dumps({k: out[k] for k in AUTH_FACTS}, indent=2) + "\n"

@@ -44,7 +44,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Literal
 
-from whitney.auth_summary import (ENA_KEYS, SADF_DEV, ena_delta, measurement_window,
+from whitney.auth_summary import (ENA_KEYS, SADF_DEV, ena_delta, lscpu_cpus, measurement_window,
                                   parse_sadf_dev, point_failures, summarize_point)
 from whitney.config import AuthPoint, Scenario
 from whitney.infra import Cluster
@@ -408,10 +408,20 @@ class _Point:
                  if (f := self._failure(f"{role}: host facts", r))]
         if lines:
             raise _Failed(*lines)
+        lines = []
         for role in self.ips:
-            nic = json.loads((self.out / "host-facts" / f"{role}.json").read_text()).get("nic")
+            facts = json.loads((self.out / "host-facts" / f"{role}.json").read_text())
+            nic = facts.get("nic")
             if isinstance(nic, str) and nic:
                 self.nics[role] = nic
+            # taskset -c 0-(K-1) silently uses the CPUs a host has: a point
+            # on a smaller host would be charted as K cores it never had.
+            cpus = lscpu_cpus(facts.get("lscpu"))
+            if role in self.servers and (cpus is None or cpus < self.p.k):
+                lines.append(f"{role}: K = {self.p.k} needs {self.p.k} CPUs; the host has "
+                             f"{cpus if cpus is not None else 'an unknown number of'} (lscpu)")
+        if lines:
+            raise _Failed(*lines)
         sent = _wall()
         res = self.fan_ssh({r: f"mkdir -p {self.dir} && date +%s.%N && chronyc -c tracking"
                             for r in self.ips}, dl)

@@ -352,6 +352,30 @@ def test_restart_failure_starts_nothing(tmp_path, fx, auth):
     assert not any(w.startswith("cleanup") for w, _, _ in hosts.calls)  # nothing to stop
 
 
+def test_k_above_the_auth_host_cpus_fails_before_any_unit(tmp_path, fx, auth):
+    """taskset -c 0-(K-1) would use only the CPUs the host has, and the
+    point would be charted as K cores."""
+    s, c = auth(), auth_cluster(tmp_path)
+    hosts = AuthHosts(fx)
+    hosts.cpus = {"auth1": 2}
+    p = AuthPoint(2, 8, 1)
+    d = point_dir(tmp_path, s, p)
+    r = auth_once(s, c, p, 1, d, fx)
+    assert r.status == "failed"
+    assert "auth1: K = 8 needs 8 CPUs; the host has 2 (lscpu)" in r.error
+    assert "auth0" not in r.error
+    assert hosts.units == {}
+
+
+def test_load_host_cpus_are_not_checked_against_k(tmp_path, fx, auth):
+    s, c = auth(), auth_cluster(tmp_path)
+    hosts = AuthHosts(fx)
+    hosts.cpus = {"authload0": 2}  # loads use taskset 0-63 whatever K is
+    p = AuthPoint(1, 8, 1)
+    r = auth_once(s, c, p, 1, point_dir(tmp_path, s, p), fx)
+    assert (r.status, r.error) == ("ok", None)
+
+
 # ---- fix round 1 ------------------------------------------------------------------
 
 

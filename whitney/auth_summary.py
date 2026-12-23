@@ -29,6 +29,26 @@ KB = 1024  # bytes in a sysstat kB
 ENA_KEYS = ("bw_in_allowance_exceeded", "bw_out_allowance_exceeded",
             "pps_allowance_exceeded", "conntrack_allowance_exceeded")
 
+def lscpu_field(doc: object, field: str) -> str | None:
+    """A field of lscpu -J output ("Model name:", "CPU(s):"; entries may
+    nest as children)."""
+    if isinstance(doc, dict):
+        if doc.get("field") == field and isinstance(doc.get("data"), str):
+            return doc["data"]
+        doc = list(doc.values())
+    if isinstance(doc, list):
+        for x in doc:
+            if (found := lscpu_field(x, field)) is not None:
+                return found
+    return None
+
+
+def lscpu_cpus(doc: object) -> int | None:
+    """The CPU count of lscpu -J output, or None."""
+    v = lscpu_field(doc, "CPU(s):")
+    return int(v) if v is not None and v.isdigit() else None
+
+
 Samples = list[tuple[float, float, float]]  # (epoch seconds, rx Gbps, tx Gbps)
 Window = tuple[float, float]
 

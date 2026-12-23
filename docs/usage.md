@@ -293,7 +293,7 @@ Failed runs stay in the results. An interrupted run is recorded as failed (`inte
 
 ## Auth tier (EC2)
 
-An auth scenario (`kind = "auth"`) runs the auth tier on its own: `whitney-auth-server` (the `hogd` auth server with a warm cache) on N auth hosts, driven by `whitney-auth-load` on M load hosts. [methodology.md](methodology.md#auth-tier) says what is measured. `auth_points` lists the points as `[N, K, M]`: N auth hosts, K server cores (`taskset -c 0-<K-1>`), M load hosts. The shipped points are a K sweep at N = 1, M = 2 (`[1, 8, 2]` to `[1, 64, 2]`), `[1, 64, 4]`, which is the load headroom check against `[1, 64, 2]`, and N scaling from `[1, 64, 4]` to `[2, 64, 4]`. N scaling is measured to 2 auth hosts. Each repetition is a fresh cluster of max N auth hosts and max M load hosts (6 hosts for the shipped points), and runs every point in random order. There is no `whitney run` for auth scenarios.
+An auth scenario (`kind = "auth"`) runs the auth tier on its own: `whitney-auth-server` (the `hogd` auth server with a warm cache) on N auth hosts, driven by `whitney-auth-load` on M load hosts. [methodology.md](methodology.md#auth-tier) says what is measured. `auth_points` lists the points as `[N, K, M]`: N auth hosts, K server cores (`taskset -c 0-<K-1>`; a point fails before its server and load units start if an auth host has fewer than K CPUs), M load hosts. The shipped points are a K sweep at N = 1, M = 2 (`[1, 8, 2]` to `[1, 64, 2]`), `[1, 64, 4]`, which is the load headroom check against `[1, 64, 2]`, and N scaling from `[1, 64, 4]` to `[2, 64, 4]`. N scaling is measured to 2 auth hosts. Each repetition is a fresh cluster of max N auth hosts and max M load hosts (6 hosts for the shipped points), and runs every point in random order. There is no `whitney run` for auth scenarios.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -397,7 +397,7 @@ uv run whitney publish results/<ed25519-sweep> results/<mldsa65-sweep> results/<
 
 `publish` keeps the files above except `aws.json`, `sar/<role>.bin`, and the `.err` files (free text: `status.json` keeps the failure category), with the same placeholders and recorded-value check as for exec runs (see [Publish](#publish)), and makes each sweep's auth summary and chart again from the copy. It publishes less raw text than the run dir has:
 
-- **Host facts:** only `role`, `instance_type`, `kernel`, `cpu_model`, `mem_total_kb`, `nic`, and `ethtool_l`.
+- **Host facts:** only `role`, `instance_type`, `kernel`, `cpu_model`, `cpus` (from `lscpu`), `mem_total_kb`, `nic`, and `ethtool_l`.
 - **`sar/<role>.csv`:** the host name column is the role.
 - **A file that does not parse** (for example a load result cut off in a failed run) is left out, never copied, and `INDEX.md` names it. The run is still counted and listed; a `status.json` that does not parse is published as a failed run's (`unreadable status.json`).
 

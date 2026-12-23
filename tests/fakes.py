@@ -340,7 +340,8 @@ class AuthHosts:
     Behaviour per role (set before the point runs): never_ready (servers),
     dies (a server fails once the loads run), cache_miss (a server's final
     line on stop), load_fails (a load unit fails without a result), stick
-    (role -> how many of its next units never stop). on_load_poll(role) and
+    (role -> how many of its next units never stop), cpus (role -> CPU count
+    in its host facts). on_load_poll(role) and
     on_ready_check(role) run on each load state poll and server ready check,
     on_start(role) on each unit start.
     calls records (what, role, thread name)."""
@@ -354,6 +355,7 @@ class AuthHosts:
         self.cache_miss: set[str] = set()
         self.load_fails: set[str] = set()
         self.stick: dict[str, int] = {}
+        self.cpus: dict[str, int] = {}  # role -> lscpu CPU(s) in its host facts (default 64)
         self.on_load_poll: Callable[[str], None] | None = None
         self.on_ready_check: Callable[[str], None] | None = None
         self.on_start: Callable[[str], None] | None = None
@@ -484,7 +486,8 @@ class AuthHosts:
         role = self.role_of[ip]
         name = path.rsplit("/", 1)[1]
         if name == "host-facts.json":
-            dest.write_text(json.dumps({"nic": NIC, "ethtool_l": "unavailable"}))
+            dest.write_text(json.dumps({"nic": NIC, "ethtool_l": "unavailable", "lscpu": {
+                "lscpu": [{"field": "CPU(s):", "data": str(self.cpus.get(role, 64))}]}}))
         elif name == "sar.bin":
             dest.write_bytes(b"sar")
         elif name == "server.jsonl":

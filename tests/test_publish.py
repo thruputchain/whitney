@@ -338,7 +338,8 @@ def test_publish_auth_sweep(tmp_path):
     # Host facts: an allowlist of keys, nothing that names the host.
     facts = json.loads((run / "host-facts" / "auth0.json").read_text())
     assert facts == {"role": "auth0", "instance_type": None, "kernel": "7.0.0-1014-aws",
-                     "cpu_model": None, "mem_total_kb": None, "nic": "ens5", "ethtool_l": None}
+                     "cpu_model": None, "cpus": None, "mem_total_kb": None, "nic": "ens5",
+                     "ethtool_l": None}
     # summary.json is keyed by role: redaction leaves it byte for byte.
     for f in ("summary.json", "ena.json", "units.json", "status.json"):
         assert (run / f).read_bytes() == (src / run.name / f).read_bytes(), f
@@ -544,7 +545,8 @@ def _codex_sweep(tmp: Path) -> Path:
                 "hostname": c["host domain"], "public_dns": c["EC2 public DNS"],
                 "private_dns": c["EC2 private DNS"], "ipv6": c["IPv6 address"],
                 "instance_id": c["instance id"], "instance_type": "r8a.16xlarge",
-                "lscpu": {"lscpu": [{"field": "Model name:", "data": "AMD EPYC 9R45"}]},
+                "lscpu": {"lscpu": [{"field": "Model name:", "data": "AMD EPYC 9R45"},
+                                    {"field": "CPU(s):", "data": "64"}]},
                 "meminfo": {"MemTotal": 518470960},
                 "ethtool_l": "Channel parameters for ens5:\nCombined:\t32\n"})
             f.write_text(json.dumps(facts, indent=2) + "\n")
@@ -601,7 +603,7 @@ def test_publish_codex_sweep_is_clean(tmp_path, monkeypatch):
             "--ssh-identity <ssh-identity> --archive <archive> --max-hours 2.5") in cmd
     facts = json.loads((run / "host-facts" / "auth0.json").read_text())
     assert facts == {"role": "auth0", "instance_type": "r8a.16xlarge",
-                     "kernel": "7.0.0-1014-aws", "cpu_model": "AMD EPYC 9R45",
+                     "kernel": "7.0.0-1014-aws", "cpu_model": "AMD EPYC 9R45", "cpus": 64,
                      "mem_total_kb": 518470960, "nic": "ens5",
                      "ethtool_l": "Channel parameters for ens5:\nCombined:\t32\n"}
     ready = json.loads((run / "server-auth0.jsonl").read_text().splitlines()[0])
