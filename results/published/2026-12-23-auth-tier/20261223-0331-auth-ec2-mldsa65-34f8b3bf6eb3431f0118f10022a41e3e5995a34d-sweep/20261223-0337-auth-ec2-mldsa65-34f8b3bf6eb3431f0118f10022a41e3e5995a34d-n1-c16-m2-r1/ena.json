@@ -1,0 +1,62 @@
+{
+  "before": {
+    "auth0": {
+      "bw_in_allowance_exceeded": 58457504,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload0": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload1": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    }
+  },
+  "after": {
+    "auth0": {
+      "bw_in_allowance_exceeded": 58610708,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload0": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 1930,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload1": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 2891,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    }
+  },
+  "delta": {
+    "auth0": {
+      "bw_in_allowance_exceeded": 153204,
+      "bw_out_allowance_exceeded": 0,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload0": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 1930,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    },
+    "authload1": {
+      "bw_in_allowance_exceeded": 0,
+      "bw_out_allowance_exceeded": 2891,
+      "pps_allowance_exceeded": 0,
+      "conntrack_allowance_exceeded": 0
+    }
+  }
+}

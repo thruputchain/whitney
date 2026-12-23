@@ -1,0 +1,49 @@
+{
+  "phases": {
+    "setup": {
+      "seconds": 0.506,
+      "calls": 9
+    },
+    "ready": {
+      "seconds": 2.247,
+      "calls": 3
+    },
+    "ena": {
+      "seconds": 0.121,
+      "calls": 3
+    },
+    "loads": {
+      "seconds": 45.628,
+      "calls": 48
+    },
+    "collect": {
+      "seconds": 1.921,
+      "calls": 25
+    },
+    "cleanup": {
+      "seconds": 0.136,
+      "calls": 6
+    }
+  },
+  "calls": 94,
+  "load_start_margin_s": 10,
+  "load_start_lead_s": 9.933,
+  "clock_offset_limit_s": 0.01,
+  "clocks": {
+    "auth0": {
+      "leap": "Normal",
+      "offset_s": 8.03e-07,
+      "amazon_time_sync_selected": true
+    },
+    "authload0": {
+      "leap": "Normal",
+      "offset_s": 1.35e-06,
+      "amazon_time_sync_selected": true
+    },
+    "authload1": {
+      "leap": "Normal",
+      "offset_s": 2.648e-06,
+      "amazon_time_sync_selected": true
+    }
+  }
+}

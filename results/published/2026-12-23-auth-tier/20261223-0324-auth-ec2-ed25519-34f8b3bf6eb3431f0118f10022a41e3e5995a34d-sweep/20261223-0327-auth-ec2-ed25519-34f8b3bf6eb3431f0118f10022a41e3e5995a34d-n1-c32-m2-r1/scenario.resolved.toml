@@ -1,0 +1,27 @@
+name = "auth-ec2-ed25519"
+hogd_ref = "34f8b3bf6eb3431f0118f10022a41e3e5995a34d"
+region = "us-west-2"
+kind = "auth"
+availability_zone = "us-west-2c"
+ami_id = "ami-0fb2d44dcddd9fb1b"
+signature_scheme = "ed25519"
+mldsa_portable = false
+repetitions = 1
+auth_points = [[1, 8, 2], [1, 16, 2], [1, 32, 2], [1, 64, 2], [1, 64, 4], [2, 64, 4]]
+auth_connections = 16
+auth_in_flight = 1024
+auth_batch = 64
+auth_pattern = "cycle"
+auth_warmup = 5
+auth_seconds = 30
+auth_accounts = 16384
+
+[instance_types]
+runner = "r8a.16xlarge"
+exec = "r8a.16xlarge"
+db = "r8a.16xlarge"
+event = "r8a.16xlarge"
+indexer = "r8a.16xlarge"
+single = "m8a.48xlarge"
+auth = "r8a.16xlarge"
+authload = "r8a.16xlarge"

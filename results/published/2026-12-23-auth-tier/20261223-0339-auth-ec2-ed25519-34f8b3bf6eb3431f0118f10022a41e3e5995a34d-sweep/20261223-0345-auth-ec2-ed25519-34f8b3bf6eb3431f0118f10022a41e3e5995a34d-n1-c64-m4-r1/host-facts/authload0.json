@@ -1,0 +1,9 @@
+{
+  "role": "authload0",
+  "instance_type": "r8a.16xlarge",
+  "kernel": "7.0.0-1014-aws",
+  "cpu_model": "AMD EPYC 9R45",
+  "mem_total_kb": 518470964,
+  "nic": "enp55s0",
+  "ethtool_l": "Channel parameters for enp55s0:\nPre-set maximums:\nRX:\t\tn/a\nTX:\t\tn/a\nOther:\t\tn/a\nCombined:\t16\nCurrent hardware settings:\nRX:\t\tn/a\nTX:\t\tn/a\nOther:\t\tn/a\nCombined:\t16"
+}

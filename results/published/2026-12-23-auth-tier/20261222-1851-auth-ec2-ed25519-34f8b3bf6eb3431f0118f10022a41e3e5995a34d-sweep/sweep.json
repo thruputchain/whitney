@@ -1,0 +1,278 @@
+{
+  "seed": 2249503746,
+  "order": [
+    [
+      [
+        1,
+        8,
+        2
+      ],
+      [
+        2,
+        64,
+        4
+      ],
+      [
+        1,
+        64,
+        4
+      ],
+      [
+        1,
+        16,
+        2
+      ],
+      [
+        1,
+        64,
+        2
+      ],
+      [
+        1,
+        32,
+        2
+      ]
+    ],
+    [
+      [
+        1,
+        16,
+        2
+      ],
+      [
+        1,
+        32,
+        2
+      ],
+      [
+        1,
+        64,
+        2
+      ],
+      [
+        2,
+        64,
+        4
+      ],
+      [
+        1,
+        64,
+        4
+      ],
+      [
+        1,
+        8,
+        2
+      ]
+    ],
+    [
+      [
+        2,
+        64,
+        4
+      ],
+      [
+        1,
+        64,
+        2
+      ],
+      [
+        1,
+        16,
+        2
+      ],
+      [
+        1,
+        64,
+        4
+      ],
+      [
+        1,
+        32,
+        2
+      ],
+      [
+        1,
+        8,
+        2
+      ]
+    ]
+  ],
+  "scenario": "auth-ec2-ed25519",
+  "hogd_ref": "34f8b3bf6eb3431f0118f10022a41e3e5995a34d",
+  "archive_sha256": "c6da1add92dbae5ae7108c7c9533b9e7d56a724d1857511b39d1ccc52be783ea",
+  "aborted": false,
+  "abort_reason": null,
+  "cleanup": [],
+  "runs": [
+    {
+      "run_dir": "20261222-1852-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c8-m2-r1",
+      "n": 1,
+      "cores": 8,
+      "m": 2,
+      "rep": 1,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1852-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n2-c64-m4-r1",
+      "n": 2,
+      "cores": 64,
+      "m": 4,
+      "rep": 1,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1852-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c64-m4-r1",
+      "n": 1,
+      "cores": 64,
+      "m": 4,
+      "rep": 1,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1852-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c16-m2-r1",
+      "n": 1,
+      "cores": 16,
+      "m": 2,
+      "rep": 1,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1852-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c64-m2-r1",
+      "n": 1,
+      "cores": 64,
+      "m": 2,
+      "rep": 1,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1852-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c32-m2-r1",
+      "n": 1,
+      "cores": 32,
+      "m": 2,
+      "rep": 1,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1854-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c16-m2-r2",
+      "n": 1,
+      "cores": 16,
+      "m": 2,
+      "rep": 2,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1854-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c32-m2-r2",
+      "n": 1,
+      "cores": 32,
+      "m": 2,
+      "rep": 2,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1854-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c64-m2-r2",
+      "n": 1,
+      "cores": 64,
+      "m": 2,
+      "rep": 2,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1854-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n2-c64-m4-r2",
+      "n": 2,
+      "cores": 64,
+      "m": 4,
+      "rep": 2,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1854-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c64-m4-r2",
+      "n": 1,
+      "cores": 64,
+      "m": 4,
+      "rep": 2,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1854-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c8-m2-r2",
+      "n": 1,
+      "cores": 8,
+      "m": 2,
+      "rep": 2,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1856-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n2-c64-m4-r3",
+      "n": 2,
+      "cores": 64,
+      "m": 4,
+      "rep": 3,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1856-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c64-m2-r3",
+      "n": 1,
+      "cores": 64,
+      "m": 2,
+      "rep": 3,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1856-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c16-m2-r3",
+      "n": 1,
+      "cores": 16,
+      "m": 2,
+      "rep": 3,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1856-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c64-m4-r3",
+      "n": 1,
+      "cores": 64,
+      "m": 4,
+      "rep": 3,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1856-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c32-m2-r3",
+      "n": 1,
+      "cores": 32,
+      "m": 2,
+      "rep": 3,
+      "status": "failed"
+    },
+    {
+      "run_dir": "20261222-1856-auth-ec2-ed25519-34f8b3bf6eb3431f0118f10022a41e3e5995a34d-n1-c8-m2-r3",
+      "n": 1,
+      "cores": 8,
+      "m": 2,
+      "rep": 3,
+      "status": "failed"
+    }
+  ],
+  "budget": {
+    "usd": 104.48,
+    "usd_per_instance_hour": 5.11,
+    "spent_usd": 2.6,
+    "clusters": [
+      {
+        "rep": 1,
+        "hosts": 6,
+        "seconds": 102.1,
+        "usd": 0.87
+      },
+      {
+        "rep": 2,
+        "hosts": 6,
+        "seconds": 102.0,
+        "usd": 0.87
+      },
+      {
+        "rep": 3,
+        "hosts": 6,
+        "seconds": 101.1,
+        "usd": 0.86
+      }
+    ]
+  }
+}

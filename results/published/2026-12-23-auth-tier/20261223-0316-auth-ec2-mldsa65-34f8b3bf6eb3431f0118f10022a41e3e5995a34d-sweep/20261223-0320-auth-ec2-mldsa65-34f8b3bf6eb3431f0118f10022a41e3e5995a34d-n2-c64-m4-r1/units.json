@@ -1,0 +1,26 @@
+{
+  "auth0": {
+    "Result": "success",
+    "ExecMainStatus": 0
+  },
+  "auth1": {
+    "Result": "success",
+    "ExecMainStatus": 0
+  },
+  "authload0": {
+    "Result": "success",
+    "ExecMainStatus": 0
+  },
+  "authload1": {
+    "Result": "success",
+    "ExecMainStatus": 0
+  },
+  "authload2": {
+    "Result": "success",
+    "ExecMainStatus": 0
+  },
+  "authload3": {
+    "Result": "success",
+    "ExecMainStatus": 0
+  }
+}

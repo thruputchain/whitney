@@ -1,0 +1,37 @@
+{
+  "hogd_ref": "34f8b3bf6eb3431f0118f10022a41e3e5995a34d",
+  "hogd_ref_is_tag": false,
+  "hogd_commit": "34f8b3bf6eb3431f0118f10022a41e3e5995a34d",
+  "whitney_src_hash": "b9ea207f5a2dc3a5484a7d4cd036121d3e64007687e34a96a1591a209414a150",
+  "whitney_commit": "f385418458775af02219f2f742d06695fb8cb9be",
+  "build_flags": [
+    "-t",
+    "Release",
+    "-c",
+    "gcc",
+    "-x",
+    "-DBUILD_BENCHMARKS=ON",
+    "-x",
+    "-DBUILD_ARCHITECTURE=znver5",
+    "-x",
+    "-DRUST_BUILD_CPU=znver5",
+    "-x",
+    "-DHOGD_EXTRA_BENCH_DIRS=/whitney/runner",
+    "-x",
+    "-DHOGD_MLDSA_NATIVE=ON"
+  ],
+  "toolchain_image_digest": "sha256:2561731de5bcb16315cd1c8d52c0061300baef026c908e4e2c4c5f283d68c7e6",
+  "toolchain": {
+    "gcc": "15.2.0",
+    "clang": "21.1.8",
+    "rustc": "1.96.0",
+    "cmake": "4.2.3"
+  },
+  "arch": "znver5",
+  "hogd_git_hash": "34f8b3bf6eb3431f0118f10022a41e3e5995a34d",
+  "built_at": "2026-12-21T20:35:54Z",
+  "whitney_checkout": {
+    "commit": "e8b82e81d26c47fa5197f4b737b5d4ad92f0352c",
+    "dirty": false
+  }
+}
