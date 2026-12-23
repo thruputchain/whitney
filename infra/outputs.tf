@@ -13,11 +13,13 @@ locals {
 
 output "roles" {
   value = {
-    runner  = var.single_host ? local.single : local.view["runner"]
-    event   = var.single_host ? local.single : local.view["event"]
-    db      = var.single_host ? local.single : local.view["db"]
-    indexer = var.indexer ? (var.single_host ? local.single : local.view["indexer"]) : null
-    execs   = [for n in local.exec_names : var.single_host ? local.single : local.view[n]]
+    runner    = local.is_auth ? null : (var.single_host ? local.single : local.view["runner"])
+    event     = local.is_auth ? null : (var.single_host ? local.single : local.view["event"])
+    db        = local.is_auth ? null : (var.single_host ? local.single : local.view["db"])
+    indexer   = var.indexer ? (var.single_host ? local.single : local.view["indexer"]) : null
+    execs     = [for n in local.exec_names : var.single_host ? local.single : local.view[n]]
+    auths     = [for n in local.auth_names : local.view[n]]
+    authloads = [for n in local.authload_names : local.view[n]]
   }
 }
 

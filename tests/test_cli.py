@@ -3,7 +3,8 @@ import signal
 
 import pytest
 
-from fakes import KEY, SCENARIO, Reply, install_cluster, make_archive
+from fakes import (AUTH_SCENARIO, KEY, SCENARIO, AuthHosts, Clock, Reply, install_cluster,
+                   make_archive)
 from whitney.cli import build_parser, main
 
 COMMANDS = ["build", "run", "sweep", "summarize", "chart", "publish"]
@@ -32,7 +33,7 @@ def test_parses_args():
     assert (a.n, a.bucket, a.overrides, a.keep) == (3, "b", ["a=1"], True)
     assert (a.arch, a.archive, a.ssh_identity, a.runner_timeout) == ("znver5", None, None, 7200)
     assert a.aws_creds == "process"
-    assert (a.ssh_key_name, a.operator_cidr) == ("me", "198.51.100.7/32")
+    assert (a.ssh_key_name, a.operator_cidrs) == ("me", ["198.51.100.7/32"])
     a = build_parser().parse_args(["build", "--hogd-ref", "main"])
     assert (a.arch, a.out) == ("znver5", ".whitney-cache")
 
@@ -44,6 +45,13 @@ def test_cluster_flags_required(cmd, capsys):
     assert e.value.code == 2
     err = capsys.readouterr().err
     assert "--ssh-key-name" in err and "--operator-cidr" in err
+
+
+def test_operator_cidr_repeats_for_sites_with_several_outbound_ips():
+    a = build_parser().parse_args(["sweep", "s.toml", "--bucket", "b", "--ssh-key-name", "me",
+                                   "--operator-cidr", "198.51.100.7/32",
+                                   "--operator-cidr", "203.0.113.9"])
+    assert a.operator_cidrs == ["198.51.100.7/32", "203.0.113.9/32"]
 
 
 def test_operator_cidr_validated(capsys):
@@ -71,6 +79,14 @@ def test_main_run_bad_scenario(tmp_path, fx, capsys):
     (tmp_path / "s.toml").write_text('name="x"')
     rc = main(["run", str(tmp_path / "s.toml"), "--n", "1", "--bucket", "b", *CLUSTER], ex=fx)
     assert rc == 2 and "missing required scenario key" in capsys.readouterr().err
+    assert not fx.calls
+
+
+def test_cli_run_refuses_auth(tmp_path, fx, capsys):
+    (tmp_path / "s.toml").write_text(
+        'name="a"\nhogd_ref="v0.2.0"\nregion="us-east-1"\nkind="auth"\n')
+    rc = main(["run", str(tmp_path / "s.toml"), "--n", "1", "--bucket", "b", *CLUSTER], ex=fx)
+    assert rc == 2 and "use whitney sweep" in capsys.readouterr().err
     assert not fx.calls
 
 
@@ -291,3 +307,86 @@ def test_main_run_with_cores(tmp_path, monkeypatch, fx, capsys):
     assert json.loads((d / "exec-setup.json").read_text()) == \
         {"exec0": {"l3": None, "ports": {"11111": {"want": "0-1", "cpus": "0-1",
                                                    "allocator": "system"}}}}
+
+
+# ---- auth sweeps and the budget --------------------------------------------------
+
+
+def _auth_sweep_setup(tmp_path, monkeypatch, fx, extra: str = ""):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.toml").write_text(AUTH_SCENARIO + extra)
+    archive = make_archive(tmp_path / "prebuilt", KEY)
+    return ["sweep", "a.toml", "--bucket", "bkt", *CLUSTER, "--archive", str(archive),
+            "--seed", "1"]
+
+
+def test_main_auth_sweep_with_budget(tmp_path, monkeypatch, fx, capsys):
+    clock = Clock()
+    monkeypatch.setattr("whitney.auth_run._clock", clock.now)
+    monkeypatch.setattr("whitney.auth_run._sleep", clock.sleep)
+    args = _auth_sweep_setup(tmp_path, monkeypatch, fx, "auth_points = [[1, 8, 1]]\n")
+    install_cluster(fx, 0, auths=1, authloads=1)
+    AuthHosts(fx, auths=1, authloads=1)
+    rc = main([*args, "--budget-usd", "120", "--usd-per-instance-hour", "5.11"], ex=fx)
+    assert rc == 0, capsys.readouterr().err
+    out = capsys.readouterr().out
+    assert out.startswith("ok ") and "-n1-c8-m1-r1" in out
+    [root] = (tmp_path / "results").iterdir()
+    b = json.loads((root / "sweep.json").read_text())["budget"]
+    assert (b["usd"], b["usd_per_instance_hour"]) == (120.0, 5.11)
+    assert [c["hosts"] for c in b["clusters"]] == [2]
+
+
+def test_main_budget_stop_exits_1(tmp_path, monkeypatch, fx, capsys):
+    args = _auth_sweep_setup(tmp_path, monkeypatch, fx, "auth_points = [[1, 8, 1]]\n")
+    rc = main([*args, "--budget-usd", "0.5", "--usd-per-instance-hour", "5.11"], ex=fx)
+    assert rc == 1
+    assert "budget: stopped before rep 1" in capsys.readouterr().err
+    assert fx.find("tofu") == []
+
+
+@pytest.mark.parametrize("flags, msg", [
+    (["--budget-usd", "100"], "--budget-usd and --usd-per-instance-hour go together"),
+    (["--usd-per-instance-hour", "5.11"], "--budget-usd and --usd-per-instance-hour go together"),
+])
+def test_budget_flags_go_together(tmp_path, monkeypatch, fx, capsys, flags, msg):
+    args = _auth_sweep_setup(tmp_path, monkeypatch, fx)
+    assert main([*args, *flags], ex=fx) == 2
+    assert msg in capsys.readouterr().err
+    assert fx.calls == []
+
+
+def test_budget_is_for_auth_sweeps(tmp_path, monkeypatch, fx, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "s.toml").write_text(SCENARIO)
+    rc = main(["sweep", "s.toml", "--bucket", "bkt", *CLUSTER, "--budget-usd", "100",
+               "--usd-per-instance-hour", "5.11"], ex=fx)
+    assert rc == 2
+    assert "--budget-usd is for auth sweeps" in capsys.readouterr().err
+    assert fx.calls == []
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "nan", "inf", "x"])
+def test_budget_values_must_be_positive(bad, capsys):
+    for flag in ("--budget-usd", "--usd-per-instance-hour"):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["sweep", "s.toml", "--bucket", "b", *CLUSTER, flag, bad])
+        assert flag in capsys.readouterr().err
+
+
+def test_keep_with_budget_is_refused(tmp_path, monkeypatch, fx, capsys):
+    args = _auth_sweep_setup(tmp_path, monkeypatch, fx)
+    rc = main([*args, "--keep", "--budget-usd", "100", "--usd-per-instance-hour", "5.11"], ex=fx)
+    assert rc == 2
+    assert "--keep" in capsys.readouterr().err
+    assert fx.calls == []
+
+
+def test_budget_help_describes_the_rules(capsys):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["sweep", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "before each point" in out and "destroy" in out
+    assert "not with --keep" in out
+    assert "destroyed even with --keep when its repetition is interrupted or leaves it dirty" \
+        in out

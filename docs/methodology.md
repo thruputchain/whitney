@@ -54,7 +54,7 @@ The syscall base cost comes on top of the verify gas.
 
 - ML-DSA-65 is FIPS 204 ML-DSA at security category 3, pure (no pre-hash), with an empty context string. The load generator derives each wallet's key from a seed, and it signs in parallel before timing starts.
 - Both wallets sign the inner calldata only, not the uniquifier. So the per-block uniquifier rewrite keeps both kinds of signature valid.
-- Verification runs inside the contract, on the executor, in the timed window. This is the same path as the published Ed25519 curves. A full node can also check signatures in the auth server (`hog-auth`), off the execution path. Whitney does not measure that path yet.
+- Verification runs inside the contract, on the executor, in the timed window. This is the same path as the published Ed25519 curves. A full node can also check signatures in the auth server (`hog-auth`), off the execution path. The [auth tier](#auth-tier) measures that server on its own.
 - `hogd` verifies ML-DSA with mldsa-native's AVX2 backends when its target CPU has AVX2, as in its `znver5` release, and with the portable C code otherwise, as in its `x86-64-v2` release. Both give the same result. Whitney builds for `znver5`, so ML-DSA scenarios get AVX2. With `mldsa_portable = true`, Whitney builds `hogd` with `HOGD_MLDSA_NATIVE=OFF`, and verification uses the portable code. The `-mldsa-portable` points show what the portable code costs. The archive manifest records the flag, and Whitney refuses an archive whose flag does not match the scenario.
 - An ML-DSA-65 tx is 3,245 bytes larger than an Ed25519 tx. The runner sends every work tx to an executor, and each executor sends every tx body to `hog-event`, so the runner, executor, and event NICs carry many more bytes per tx. The runner prints `work_tx_bytes`, the encoded size of one block of work txs. tps × `work_tx_bytes` / txs per block is the tx payload send rate, without RPC framing and packet headers. The `sar` data shows the NIC load, so it shows if a NIC limits an ML-DSA curve.
 - `hog-event` refuses a block whose stored record passes 2 GiB, and that record holds every tx body. Ed25519 reaches it at about 4,500,000 txs per block, ML-DSA-65 at about 575,000. So the comparison runs on the core curve only, with 7,500 txs per core per block (480,000 at K = 64) for every scheme: `exec-cores-l3-pq-ed25519`, `exec-cores-l3-pq-mldsa`, and `exec-cores-l3-pq-mldsa-portable`. Its blocks are about a quarter of the published core curve's, so fixed per-block costs are a larger part of each block. Compare the three with each other, not with `exec-cores-l3`. There is no ML-DSA host curve yet: a block that fits holds too few txs for 8 executor hosts, and one runner NIC carries too few ML-DSA txs per second.
@@ -180,6 +180,57 @@ Every run records per-second metrics of each host it uses and of each daemon on 
 - Vector starts before the runner and stops after it, once per run. Each run's metrics are in their own file, with the run, scenario, N, and repetition as labels.
 - Optionally, Vector also sends the metrics to a Prometheus remote-write endpoint. This does not change what is recorded in the results.
 
+## Auth tier
+
+An auth scenario (`kind = "auth"`) measures the `hogd` auth server on its own: how many signed transactions per second it checks, as server cores (K) and auth hosts (N) are added. `whitney-auth-server` runs the real `AuthServer` with a warm cache (no database reads in steady state) on each of N auth hosts. `whitney-auth-load` on each of M load hosts drives every server with batches of transactions from a corpus of 16,384 accounts, signed before timing starts. The mempool, consensus and the executor are not in the path. Every host is an `r8a.16xlarge` in one placement group.
+
+- **Server:** pinned to CPUs `0-<K-1>` with `taskset`. One process per auth host, port 7700, on the private address.
+- **Loads:** pinned to CPUs `0-63`. 16 connections and 1,024 calls in flight per server in total, split evenly over the M load hosts. Batches of 64, pattern `cycle`, 5 s warm-up, then 30 s timed.
+- **Runs:** each point runs the servers and loads as transient systemd units with bounded lifetimes, in a fresh output dir. Whitney stops every unit of a point, and checks that none is left, before the next point. `auth_seconds` is at least 10: the window loses 1 s at each end and needs two server reports.
+- **Control:** Whitney makes one ssh connection per host for the whole cluster (OpenSSH connection sharing) and makes the calls of one step on every host at once (16 at a time), each step under its own deadline. This changes how fast Whitney reaches the hosts, not what they measure. Each run has `timings.json`: the wall time and the ssh call count of each step.
+
+### What is measured
+
+Per point, from the result files of the hosts (`summary.json`, keyed by role):
+
+- **tx/s:** the sum of the loads' completed tx/s over their timed windows. This is the headline.
+- **busy cores:** per server, the server's CPU time over wall time, between the first and the last report line inside the measurement window. The summary gives the mean over the servers.
+- **us/tx:** per server, busy cores × 10^6 / the server's tx/s; the mean over the servers. This is the CPU cost of one check.
+- **rx and tx Gbps:** from `sar -n DEV 1` on each host's NIC (named in its host facts), over the samples inside the window: the servers' receive rate and the loads' send rate, peak and mean. sysstat's kB are 1,024 bytes.
+- **load CPU:** each load host's CPU seconds over its timed seconds, summed over the load hosts.
+- **p50, p99:** per load host, call latency percentiles; the summary gives the worst load host.
+
+The published protocol is the executor curve's: 3 repetitions, each a fresh cluster that runs every point in random order. The headline of a point is the median of the per-repetition tx/s, and the band is their min and max. A failed run is listed with its error (in published results, with its category) and is not used. A failed repetition is rerun whole, as a new sweep with `repetitions = 1`, and the report leaves the old repetition out (`whitney auth-report --exclude <sweep dir>:<rep>`). Within a scheme, the report refuses runs that differ in the build or in any load setting.
+
+### Timestamps
+
+Every time in the measurement is an absolute UTC epoch time from the binaries, not a time of day:
+
+- Each server line (ready, report, stop) has `unix_s`.
+- Each load's result has `window_start_unix` and `window_end_unix`: the start and end of its timed window. A load that fails before its window reports 0 and 0, which means no window.
+- Every load of a point starts its warm-up at one epoch time, `--start-at` (in its result as `start_at`). Whitney reads each host's clock when it sets up the point and sets `start_at` 10 s after the loads are started, on the load hosts' clock (the median of their offsets from the operator's), so the M timed windows line up. A load that connects after `start_at` starts at once.
+- `sar` data is read with `sadf -U` (`sadf -d -U`), which prints epoch seconds.
+
+The measurement window is the overlap of every load's window, trimmed 1 s at each end. Server reports and `sar` samples are matched to it by epoch time. So the matching does not depend on the time zone of the hosts or of the operator, and a window across midnight UTC is no different from any other. A point with no window (a load without one, or windows that do not overlap) fails. `summary.json` records `load_start_skew_s`, the spread of the loads' window starts, and a point fails when it is above 0.1 s: then the loads did not drive the servers together for the whole window.
+
+The skew check reads each load's own clock: a load host whose clock is ahead starts early in real time and still reports the agreed start. So the check holds only when the host clocks agree. Host setup makes the Amazon Time Sync Service (169.254.169.123) the only chrony source on auth hosts: Ubuntu's default pools (authenticated NTS sources, which chrony would otherwise require) are moved aside. Before any load starts, Whitney reads `chronyc -c tracking` on every host of the point, and the point fails if a host's chrony is not synchronised, its selected reference is not Amazon Time Sync, or its system time is more than 10 ms off the reference. So every host follows one reference. Each host's leap status, offset, and whether Amazon Time Sync is selected (`amazon_time_sync_selected`; never the address itself) are in the run's `timings.json` (`clocks`).
+
+### Load headroom
+
+A result is a server limit only if the load hosts were not the limit. Each point says so in `load_headroom`: `shown` or `not shown`, with the reasons.
+
+- **Per point:** `not shown` if any load host sent more than 24 Gbps (its peak `sar` rate in the window; 80% of 30 Gbps) or used more than 48 busy cores, or if the evidence is missing (a load host without a tx rate or a CPU figure). The report shows `not shown` for a point if any of its ok repetitions does.
+- **More load hosts:** `[1, 64, 2]` against `[1, 64, 4]` is the reverse check, and it is always made when a scheme has either point. It is compared per repetition: both points ran on the same cluster. Both points show `not shown` if M = 4 is more than 5% above M = 2 in any repetition (the ratio M = 4 / M = 2 must be at most 1.05, so exactly 5% passes), if a repetition has an ok run of one point and not the other (the report lists these unpaired repetitions), or if no repetition has both. Any other two M of one N and K (for example an extra `[1, 64, 8]`) are compared the same way, as well as, never instead of, this pair.
+- **ML-DSA at the shipped points:** the cluster is 6 hosts (max N + max M): 2 auth hosts and 4 load hosts, and N scaling is measured to 2 auth hosts. At `[1, 64, 2]` the server's inbound caps near 30 Gbps (about 1.0M tx/s), so each of the 2 loads sends at most about 15 Gbps, under the 24 Gbps per-point limit. That is an estimate that assumes the loads split the traffic evenly. `[1, 64, 4]` halves it to about 7.5 Gbps each, and `[2, 64, 4]` (60 Gbps in, 4 loads) is about 15 Gbps each, under the same assumption. So the `[1, 64, 2]` / `[1, 64, 4]` pair is expected to show load headroom for ML-DSA too. The evidence for each point is its own per-load check (more than 24 Gbps, 80% of 30 Gbps, on any load host reads `not shown`), because an uneven split could put one load above the limit. (M must divide 16 and 1,024: M is 1, 2, 4, 8, or 16.)
+
+### Network cap
+
+An ML-DSA-65 transaction is predicted to be about 3,660 bytes on the wire as the auth server receives it, most of it the 3,309-byte signature. This is a prediction, not a measurement: once the auth sweeps have run, the measured receive bytes per tx (`rx_bytes_per_tx` in `auth-summary.csv`) replace it here. An Ed25519 transaction is far smaller. An `r8a.16xlarge` has 30 Gbps of network bandwidth. So one auth host cannot receive more than about 30 × 10^9 / 8 / 3,660, about 1.0M tx/s per server, of ML-DSA transactions, however many cores it has. An ML-DSA curve that flattens there is the expected finding, not a failure: the network, not signature checking, is the limit. The chart draws this cap as a dashed line per scheme from the measured value, not the prediction: 30 Gbps × N / the scheme's measured receive bytes per tx. A cap far above a panel's data is still drawn, off the y-axis, and the panel names its value per auth host in a note ("Ed25519 network cap ≈ ... tx/s per auth host, off scale").
+
+### ENA counters
+
+Before the loads start and after they end, Whitney reads the ENA allowance counters of each host in use (`ethtool -S`: `bw_in_allowance_exceeded`, `bw_out_allowance_exceeded`, `pps_allowance_exceeded`, `conntrack_allowance_exceeded`). Their increases are in `ena.json` and the summary. They show when EC2 shaped a host's traffic. They are diagnostics, not acceptance criteria: a count above zero does not fail a point, and a failed read is recorded, not fatal.
+
 ## Known limits
 
 - Some EC2 tuning may not apply. The host facts record it.
@@ -191,5 +242,5 @@ Every run records per-second metrics of each host it uses and of each daemon on 
 - The toolchain image is recorded by digest, but it is not published yet.
 - The numbers are for this hardware, in one availability zone. Other hardware gives other numbers.
 - The host curve uses a fixed 4,000,000 txs per block, because `hog-event` cannot commit a larger block yet ([Run shape](#run-shape)). Blocks get shorter as N grows, so the fixed close cost is a larger part of each block at N = 8.
-- ML-DSA signatures are checked in the wallet contract only, not in the auth server ([Signature schemes](#signature-schemes)).
+- In the executor curves, ML-DSA signatures are checked in the wallet contract only, not in the auth server ([Signature schemes](#signature-schemes)). The auth tier measures the auth server alone, without the mempool or a database ([Auth tier](#auth-tier)).
 - jemalloc is preloaded into `hog-exec` by Whitney. The `hogd` build itself uses glibc malloc ([Allocator](#allocator)).

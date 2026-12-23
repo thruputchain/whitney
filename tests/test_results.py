@@ -10,6 +10,7 @@ from make_fixtures import scenario, write_run
 import whitney.chart
 from whitney.chart import scaling_chart
 from whitney.cli import main
+from whitney.config import AUTH_FIELDS
 from whitney.config import Scenario
 from whitney.results import GROUP_FIELDS, group_key, load_runs, summarize, write_summary
 
@@ -145,7 +146,9 @@ def test_group_fields_cover_every_scenario_field():
     """Runs pool only if every scenario field matches, except the axes and
     placement. A new Scenario field must be added to GROUP_FIELDS or here."""
     free = {"n_list", "exec_cores", "repetitions", "region", "availability_zone", "ami_id",
-            "hogd_ref"}  # archive_sha256 stands for the build, so it covers hogd_ref
+            "hogd_ref",
+            # Auth runs never reach exec pooling; auth_summary checks their consistency.
+            *AUTH_FIELDS}  # archive_sha256 stands for the build, so it covers hogd_ref
     assert set(GROUP_FIELDS) == {f.name for f in fields(Scenario)} - free | {"archive_sha256"}
 
 

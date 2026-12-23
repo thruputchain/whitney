@@ -1,0 +1,38 @@
+# Auth tier on EC2: whitney-auth-server on N hosts (K cores each) under
+# whitney-auth-load on M hosts, one cluster per repetition. Points are
+# [N auth hosts, K server cores, M load hosts]: a K sweep at N = 1, M = 2,
+# M = 2 against M = 4 at N = 1, K = 64 (the load headroom check), and N scaling
+# from 1 to 2 at K = 64, M = 4.
+# Ed25519 signatures: each request is checked with Ed25519.
+# See docs/methodology.md, Signature schemes.
+#
+# Before a run, set:
+#   hogd_ref           any hogd ref (tag or commit) with the HOGD_EXTRA_BENCH_DIRS
+#                      bench hook that build/build.sh accepts (runner/auth is
+#                      Whitney's own code, built against it)
+#   availability_zone  a zone that offers r8a.16xlarge:
+#     aws ec2 describe-instance-type-offerings --location-type availability-zone \
+#       --filters Name=instance-type,Values=r8a.16xlarge --region us-west-2
+#   ami_id             the Canonical Ubuntu 26.04 AMI ID for the region
+name = "auth-ec2-ed25519"
+kind = "auth"
+hogd_ref = "SET-ME"
+region = "us-west-2"
+availability_zone = ""
+ami_id = ""
+
+signature_scheme = "ed25519"
+auth_points = [[1, 8, 2], [1, 16, 2], [1, 32, 2], [1, 64, 2], [1, 64, 4], [2, 64, 4]]
+# Per server, split evenly over the M load hosts.
+auth_connections = 16
+auth_in_flight = 1024
+auth_batch = 64
+auth_pattern = "cycle"
+auth_warmup = 5
+auth_seconds = 30
+auth_accounts = 16384
+repetitions = 3
+
+[instance_types]
+auth = "r8a.16xlarge"
+authload = "r8a.16xlarge"

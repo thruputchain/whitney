@@ -9,7 +9,7 @@
 # stdout carries only the archive path; logs go to stderr. <out> must not be
 # under runner/ or build/ of this repo (their files are in the key).
 #
-# --test also builds whitney_runner_test and runs it in the toolchain
+# --test also builds whitney_runner_test and whitney_auth_test and runs them in the toolchain
 # container. The build fails if a test fails or no test ran. Run --test only
 # on a CPU that supports --arch (a Zen 4 host cannot run znver5 code).
 #
@@ -40,7 +40,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-TARGETS=(control_server control_cli hog-exec hog-db hog-event hog-indexer whitney-runner)
+TARGETS=(control_server control_cli hog-exec hog-db hog-event hog-indexer whitney-runner whitney-auth-server whitney-auth-load hog_auth_bench)
 DEFAULT_HOGD_REPO=git@github.com:thruputchain/hogd.git
 
 usage() {
@@ -237,7 +237,7 @@ cache="$out/toolcache"
 mkdir -p "$cache/ccache" "$cache/cargo-registry" "$cache/cargo-git"
 targets=("${TARGETS[@]}")
 if [[ "$run_test" == 1 ]]; then
-  targets+=(whitney_runner_test)
+  targets+=(whitney_runner_test whitney_auth_test)
 fi
 log "build hogd@$hogd_ref ($hogd_commit) + whitney-runner, $arch"
 # shellcheck disable=SC2016 # expanded inside the container
@@ -253,15 +253,16 @@ jq -n \
   --arg cmake "$(cmake --version | sed -n "1s/.* //p")" \
   "{gcc: \$gcc, clang: \$clang, rustc: \$rustc, cmake: \$cmake}" >"$BUILD_REL/whitney-toolchain.json"
 if [[ "$RUN_TEST" == 1 ]]; then
-  echo "== run whitney_runner_test"
-  "$BUILD_REL/whitney/whitney_runner_test" --gtest_brief=1 |
-    tee /tmp/whitney_runner_test.log
-  ran="$(grep -oE "^\[==========\] [0-9]+ tests? from" /tmp/whitney_runner_test.log |
-    grep -oE "[0-9]+" | head -n1 || true)"
-  if [[ "${ran:-0}" -eq 0 ]]; then
-    echo "build.sh: whitney_runner_test ran zero tests" >&2
-    exit 1
-  fi
+  for t in whitney_runner_test whitney_auth_test; do
+    echo "== run $t"
+    "$BUILD_REL/whitney/$t" --gtest_brief=1 | tee "/tmp/$t.log"
+    ran="$(grep -oE "^\[==========\] [0-9]+ tests? from" "/tmp/$t.log" |
+      grep -oE "[0-9]+" | head -n1 || true)"
+    if [[ "${ran:-0}" -eq 0 ]]; then
+      echo "build.sh: $t ran zero tests" >&2
+      exit 1
+    fi
+  done
 fi
 '
 docker run --rm \

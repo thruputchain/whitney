@@ -1,10 +1,14 @@
+import dataclasses
 import re
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from whitney.config import ScenarioError, load_scenario, sender_heights_estimate
+from whitney.config import (AUTH_FIELDS, COMMON_FIELDS, EXEC_FIELDS, AuthPoint, Scenario,
+                            ScenarioError, auth_cluster_size, auth_points, fields_for,
+                            load_scenario, sender_heights_estimate)
 from whitney.sweep import validate_cpu_layout
 
 BASE = 'name="x"\nhogd_ref="v0.1.31"\nregion="us-east-1"\nn_list=[1]'
@@ -32,7 +36,8 @@ def test_defaults_match_todays_job(tmp_path):
     assert (s.exec_cores, s.exec_per_l3, s.exec_allocator) == ([], False, "system")
     assert s.instance_types == {"runner": "r8a.16xlarge", "exec": "r8a.16xlarge",
                                 "db": "r8a.16xlarge", "event": "r8a.16xlarge",
-                                "indexer": "r8a.16xlarge", "single": "m8a.48xlarge"}
+                                "indexer": "r8a.16xlarge", "single": "m8a.48xlarge",
+                                "auth": "r8a.16xlarge", "authload": "r8a.16xlarge"}
     assert (s.ebs_volume_type, s.ebs_volume_size_gib, s.ebs_iops, s.ebs_throughput_mibps) == \
            ("gp3", 200, 16000, 1000)
 
@@ -269,7 +274,8 @@ MAX_BLOCK_TXS = {"ed25519": 4_500_000, "mldsa65": 575_000}
 
 
 def test_every_shipped_scenario_is_listed():
-    assert {p.stem for p in SCENARIOS.glob("*.toml")} == set(SHIPPED)
+    assert {p.stem for p in SCENARIOS.glob("*.toml") if not p.stem.startswith("auth-")} \
+        == set(SHIPPED)
 
 
 @pytest.mark.parametrize("name", sorted(SHIPPED))
@@ -321,3 +327,183 @@ def test_pq_variants_differ_only_in_signatures(variant):
                    exec_cores=ed.exec_cores) == ed
     assert replace(ed, name=base.name, txs_per_block_per_core=base.txs_per_block_per_core) \
         == base
+
+
+# ---- kind = "auth" ----------------------------------------------------------------------
+
+AUTH_BASE = 'name="a"\nhogd_ref="v0.2.0"\nregion="us-east-1"\nkind="auth"'
+
+
+def auth(tmp_path, *ov):
+    return load_scenario(write(tmp_path, AUTH_BASE), list(ov))
+
+
+@pytest.mark.parametrize("scheme", ["ed25519", "mldsa65"])
+def test_auth_kind_loads(tmp_path, scheme):
+    path = SCENARIOS / f"auth-ec2-{scheme}.toml"
+    with pytest.raises(ScenarioError, match="hogd_ref must be set"):
+        load_scenario(path, [])
+    s = load_scenario(path, REF)
+    assert (s.kind, s.signature_scheme, s.repetitions) == ("auth", scheme, 3)
+    assert auth_cluster_size(s) == (2, 4)
+    assert auth_points(s) == [AuthPoint(*p) for p in (
+        (1, 8, 2), (1, 16, 2), (1, 32, 2), (1, 64, 2), (1, 64, 4), (2, 64, 4))]
+    assert s.instance_types["auth"] == s.instance_types["authload"] == "r8a.16xlarge"
+    assert (s.auth_connections, s.auth_in_flight, s.auth_batch, s.auth_pattern,
+            s.auth_warmup, s.auth_seconds, s.auth_accounts) == \
+        (16, 1024, 64, "cycle", 5, 30, 16384)
+    assert (s.region, s.availability_zone, s.ami_id) == ("us-west-2", "", "")
+    assert load_scenario(write(tmp_path, s.to_toml(), "rt.toml"), []) == s
+
+
+def test_auth_to_toml_writes_only_common_and_auth_fields(tmp_path):
+    text = auth(tmp_path).to_toml()
+    keys = set(tomllib.loads(text))
+    assert keys == COMMON_FIELDS | AUTH_FIELDS
+    assert 'kind = "auth"' in text and "n_list" not in text and "storage" not in text
+
+
+def test_exec_to_toml_round_trips_and_has_no_auth_keys(tmp_path):
+    s = load_scenario(base(tmp_path), [])
+    keys = set(tomllib.loads(s.to_toml()))
+    assert keys == COMMON_FIELDS | EXEC_FIELDS
+    assert s.kind == "exec"
+
+
+def test_field_groups_partition_the_scenario_fields():
+    names = {f.name for f in dataclasses.fields(Scenario)}
+    assert COMMON_FIELDS | EXEC_FIELDS | AUTH_FIELDS == names
+    assert not COMMON_FIELDS & EXEC_FIELDS and not COMMON_FIELDS & AUTH_FIELDS
+    assert not EXEC_FIELDS & AUTH_FIELDS
+    assert fields_for("exec") == COMMON_FIELDS | EXEC_FIELDS
+    assert fields_for("auth") == COMMON_FIELDS | AUTH_FIELDS
+
+
+@pytest.mark.parametrize("points", ["[[1, 8]]", "[[1, 8, 8, 1]]", "[1, 8, 8]", "[]",
+                                    "[[1, 8, true]]", "[[1, 8, 8], [1, 8, 8]]"])
+def test_auth_points_must_be_triples(tmp_path, points):
+    with pytest.raises(ScenarioError, match="auth_points"):
+        auth(tmp_path, f"auth_points={points}")
+
+
+def test_auth_m_divides_connections_and_in_flight(tmp_path):
+    assert auth(tmp_path, "auth_points=[[1,8,4]]").auth_points == [[1, 8, 4]]
+    with pytest.raises(ScenarioError, match="M=3 must divide auth_connections"):
+        auth(tmp_path, "auth_points=[[1,8,3]]")
+    with pytest.raises(ScenarioError, match="M=8 must divide auth_in_flight"):
+        auth(tmp_path, "auth_points=[[1,8,8]]", "auth_in_flight=1020", "auth_connections=8")
+
+
+def test_auth_in_flight_at_least_connections(tmp_path):
+    auth(tmp_path, "auth_connections=16", "auth_in_flight=16")
+    with pytest.raises(ScenarioError, match="auth_in_flight must be >= auth_connections"):
+        auth(tmp_path, "auth_connections=16", "auth_in_flight=8")
+
+
+@pytest.mark.parametrize("k,ok", [(0, False), (1, True), (64, True), (65, False)])
+def test_auth_k_range(tmp_path, k, ok):
+    if ok:
+        assert auth(tmp_path, f"auth_points=[[1,{k},1]]").auth_points == [[1, k, 1]]
+    else:
+        with pytest.raises(ScenarioError, match="K must be 1-64"):
+            auth(tmp_path, f"auth_points=[[1,{k},1]]")
+
+
+@pytest.mark.parametrize("pt,msg", [("[0,8,1]", "N must be >= 1"), ("[1,8,0]", "M must be >= 1")])
+def test_auth_n_and_m_at_least_one(tmp_path, pt, msg):
+    with pytest.raises(ScenarioError, match=msg):
+        auth(tmp_path, f"auth_points=[{pt}]")
+
+
+@pytest.mark.parametrize("ov", ["n_list=[1]", "exec_cores=[1]", "storage='ebs'", "indexer=true"])
+def test_auth_rejects_exec_keys(tmp_path, ov):
+    with pytest.raises(ScenarioError, match=ov.split("=")[0] + r".*kind auth"):
+        auth(tmp_path, ov)
+
+
+@pytest.mark.parametrize("ov", ["auth_points=[[1,8,8]]", "auth_seconds=5"])
+def test_exec_rejects_auth_keys(tmp_path, ov):
+    with pytest.raises(ScenarioError, match=ov.split("=")[0] + r".*kind exec"):
+        load_scenario(base(tmp_path), [ov])
+
+
+def test_exec_requires_n_list(tmp_path):
+    p = write(tmp_path, 'name="x"\nhogd_ref="main"\nregion="us-east-1"\nkind="exec"')
+    with pytest.raises(ScenarioError, match="missing required scenario key: n_list"):
+        load_scenario(p, [])
+
+
+def test_unknown_kind(tmp_path):
+    with pytest.raises(ScenarioError, match="kind must be one of exec, auth"):
+        load_scenario(base(tmp_path), ["kind='bogus'"])
+    with pytest.raises(ScenarioError, match="kind must be str"):
+        load_scenario(base(tmp_path), ["kind=1"])
+
+
+def test_old_resolved_toml_is_exec():
+    run = Path(__file__).parent / "fixtures" / "20261021-1000-exec-scaling-v0.1.31-n2-r1"
+    text = (run / "scenario.resolved.toml").read_text()
+    assert "kind" not in tomllib.loads(text)
+    s = load_scenario(run / "scenario.resolved.toml", [])
+    assert s.kind == "exec" and s.n_list
+
+
+def test_auth_cluster_size_is_max_n_and_max_m(tmp_path):
+    s = auth(tmp_path, "auth_points=[[1,8,2],[3,64,1],[2,8,4]]")
+    assert auth_cluster_size(s) == (3, 4)
+
+
+def test_auth_pattern_values(tmp_path):
+    assert auth(tmp_path, "auth_pattern='fixed'").auth_pattern == "fixed"
+    with pytest.raises(ScenarioError, match="auth_pattern must be one of fixed, cycle"):
+        auth(tmp_path, "auth_pattern='cycel'")
+
+
+@pytest.mark.parametrize("ov,ok", [
+    ("auth_batch=1", True), ("auth_batch=0", False),
+    ("auth_batch=4294967295", True), ("auth_batch=4294967296", False),
+    ("auth_warmup=0", True), ("auth_warmup=-1", False),
+    ("auth_warmup=1000000", True), ("auth_warmup=1000001", False),
+    ("auth_seconds=10", True), ("auth_seconds=9", False), ("auth_seconds=1", False),
+    ("auth_seconds=0", False),
+    ("auth_seconds=1000000", True), ("auth_seconds=1000001", False),
+    ("auth_accounts=1", True), ("auth_accounts=0", False),
+])
+def test_auth_bounds_match_the_binaries(tmp_path, ov, ok):
+    if ok:
+        auth(tmp_path, ov)
+    else:
+        with pytest.raises(ScenarioError, match=ov.split("=")[0]):
+            auth(tmp_path, ov)
+
+
+@pytest.mark.parametrize("conn,flight,ok", [
+    (0, 8, False), (-8, 8, False), (8, 8, True),  # per host: 0, -1, 1
+    (4294967295 * 8, 4294967295 * 8, True), (4294967296 * 8, 4294967296 * 8, False),
+])
+def test_auth_connections_per_load_host(tmp_path, conn, flight, ok):
+    ov = [f"auth_connections={conn}", f"auth_in_flight={flight}", "auth_points=[[1,8,8]]"]
+    if ok:
+        auth(tmp_path, *ov)
+    else:
+        with pytest.raises(ScenarioError, match=r"auth_connections / M must be 1-4294967295"):
+            auth(tmp_path, *ov)
+
+
+@pytest.mark.parametrize("flight,ok", [(8 * 4294967295, True), (8 * 4294967296, False)])
+def test_auth_in_flight_per_load_host(tmp_path, flight, ok):
+    ov = ["auth_connections=8", f"auth_in_flight={flight}", "auth_points=[[1,8,8]]"]
+    if ok:
+        auth(tmp_path, *ov)
+    else:
+        with pytest.raises(ScenarioError, match=r"auth_in_flight / M must be 1-4294967295"):
+            auth(tmp_path, *ov)
+
+
+def test_auth_seconds_minimum_is_a_named_constant(tmp_path):
+    """Final review F: the window loses WINDOW_TRIM_S at each end and needs
+    two server reports (one per second) inside: shorter runs cannot be valid."""
+    from whitney.config import AUTH_MIN_SECONDS
+    assert AUTH_MIN_SECONDS == 10
+    with pytest.raises(ScenarioError, match="auth_seconds must be 10-1000000"):
+        auth(tmp_path, "auth_seconds=2")

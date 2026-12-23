@@ -1,8 +1,16 @@
 locals {
-  exec_names = [for i in range(var.n_exec) : "exec${i}"]
+  is_auth    = var.layout == "auth"
+  exec_names = local.is_auth ? [] : [for i in range(var.n_exec) : "exec${i}"]
+
+  # Auth layout: whitney-auth-server hosts and whitney-auth-load hosts only.
+  auth_names     = local.is_auth ? [for i in range(var.n_auth) : "auth${i}"] : []
+  authload_names = local.is_auth ? [for i in range(var.n_authload) : "authload${i}"] : []
 
   # Multi-host layout: one host per role.
-  multi_hosts = merge(
+  multi_hosts = local.is_auth ? merge(
+    { for n in local.auth_names : n => var.instance_types["auth"] },
+    { for n in local.authload_names : n => var.instance_types["authload"] },
+    ) : merge(
     {
       runner = var.instance_types["runner"]
       event  = var.instance_types["event"]
@@ -49,11 +57,11 @@ locals {
     } : {
     for name, type in local.multi_hosts : name => {
       type          = type
-      control_ports = [11111]
-      work_roles    = [name]
+      control_ports = local.is_auth ? [] : [11111]
+      work_roles    = local.is_auth ? [] : [name]
       data_volume   = var.storage == "ebs" && contains(local.data_roles, name)
-      # The runner host runs no daemon.
-      metrics_ports = { for r in [name] : r => try(local.metrics_ports[r], local.exec_metrics_port) if r != "runner" }
+      # The runner host runs no daemon; auth hosts have no control or metrics ports.
+      metrics_ports = { for r in(local.is_auth ? [] : [name]) : r => try(local.metrics_ports[r], local.exec_metrics_port) if r != "runner" }
     }
   }
 
@@ -127,7 +135,7 @@ resource "aws_security_group" "this" {
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
-    cidr_blocks = [var.operator_cidr]
+    cidr_blocks = var.operator_cidrs
   }
 
   ingress {

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 import shlex
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -40,12 +41,14 @@ done
 # Runs on every host before each run. A host without the ready marker (for
 # example after a reboot) is refused. Vector stops (a run that was cut short
 # may have left it running); start_metrics starts it for the hosts in use.
+# Auth hosts have no Vector unit: its stop exits 5 (not loaded) there, and
+# prints why; any other failure stops the restart.
 # sar restarts with an empty file, so sar.bin covers one run. On hosts with control_server units (one env file
 # per port), old daemon logs are removed, the units restart (KillMode=
 # control-group stops leftover daemons), and every port must listen again.
 _RESTART = r"""set -eu
 test -f /run/whitney/ready || { echo "host is not ready (rebooted?): no /run/whitney/ready"; exit 1; }
-sudo systemctl stop --no-block whitney-vector.service
+sudo systemctl stop --no-block whitney-vector.service || [ "$?" = 5 ]
 sudo systemctl stop whitney-sar.service
 rm -f /var/lib/whitney/sar.bin
 """ + _FIND_PORTS + r"""if [ -n "$ports" ]; then
@@ -170,48 +173,143 @@ def _opts(c: Cluster) -> list[str]:
             "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"]
     if c.ssh_identity:
         argv += ["-i", str(c.ssh_identity)]
+    if c.ssh_control is not None:
+        # The first call to a host becomes its master; later calls (ssh and
+        # scp) reuse its connection. It exits SSH_CONTROL_PERSIST_S after
+        # its last session, or at close_ssh_control.
+        argv += ["-o", "ControlMaster=auto", "-o", f"ControlPath={c.ssh_control}/%C",
+                 "-o", f"ControlPersist={SSH_CONTROL_PERSIST_S}"]
     return argv
 
 
-def ssh(c: Cluster, ip: str, command: str, ex: Exec, *, check: bool = True) -> CompletedProcess[str]:
-    return ex(["ssh", *_opts(c), f"{USER}@{ip}", command], check=check)
+SSH_CONTROL_PERSIST_S = 300
+
+
+def open_ssh_control(c: Cluster) -> Path:
+    """Reuse one ssh connection per host from now on: a private socket dir
+    (in /tmp: the socket path must fit sun_path) as c.ssh_control."""
+    d = Path(tempfile.mkdtemp(prefix="whitney-ssh-", dir="/tmp" if os.path.isdir("/tmp")
+                              else None))
+    c.ssh_control = d
+    return d
+
+
+def close_ssh_control(c: Cluster, ex: Exec) -> None:
+    """Stop the masters of open_ssh_control and remove the socket dir (also
+    when interrupted). Best effort: a master left over exits on its own
+    (ControlPersist). An interrupt is raised again."""
+    d, c.ssh_control = c.ssh_control, None
+    if d is None:
+        return
+    try:
+        try:  # best effort, like each exit below
+            socks = sorted(d.iterdir()) if d.is_dir() else []
+        except OSError:
+            socks = []
+        for sock in socks:
+            try:  # the destination is not used: the socket names the master
+                ex(["ssh", "-o", f"ControlPath={sock}", "-O", "exit", "whitney-control"],
+                   check=False, timeout=10)
+            except Exception:  # noqa: BLE001 - best effort
+                pass
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def ssh_argv(c: Cluster, ip: str, command: str) -> list[str]:
+    return ["ssh", *_opts(c), f"{USER}@{ip}", command]
+
+
+def scp_from_argv(c: Cluster, ip: str, remote: str, local: Path,
+                  recursive: bool = False) -> list[str]:
+    return ["scp", *_opts(c), *(["-r"] if recursive else []), f"{USER}@{ip}:{remote}",
+            str(local)]
+
+
+def ssh(c: Cluster, ip: str, command: str, ex: Exec, *, check: bool = True,
+        timeout: float | None = None) -> CompletedProcess[str]:
+    return ex(ssh_argv(c, ip, command), check=check, timeout=timeout)
 
 
 def scp_from(c: Cluster, ip: str, remote: str, local: Path, ex: Exec, *,
-             recursive: bool = False) -> None:
-    ex(["scp", *_opts(c), *(["-r"] if recursive else []), f"{USER}@{ip}:{remote}", str(local)])
+             recursive: bool = False, timeout: float | None = None) -> None:
+    ex(scp_from_argv(c, ip, remote, local, recursive), timeout=timeout)
 
 
 def scp_to(c: Cluster, local: Path, ip: str, remote: str, ex: Exec) -> None:
     ex(["scp", *_opts(c), str(local), f"{USER}@{ip}:{remote}"])
 
 
-def wait_ready(c: Cluster, ex: Exec, *, timeout: int = 1800, interval: int = 10) -> None:
-    """Poll every host for the ready marker. A failed marker fails at once."""
+# Hosts of one instance type boot together, so a host that has taken no ssh
+# NO_SSH_AFTER s after the first host of its type was ready will not:
+# something blocks its ssh, for example a site outbound IP that no
+# --operator-cidr lists (a site with two links can pick the link by
+# destination address). A host of another type (a .metal host boots for
+# longer) keeps the full timeout until one of its type is ready.
+NO_SSH_AFTER = 300
+_CIDR_HINT = "If your site has more than one outbound IP, pass --operator-cidr once for each"
+
+
+def _instance_types(c: Cluster) -> dict[str, str]:
+    """Public IP -> instance type, from the tofu roles output."""
+    views = [v for vs in c.roles.values() for v in (vs if isinstance(vs, list) else [vs]) if v]
+    return {v["public_ip"]: v.get("instance_type", "") for v in views}
+
+
+def wait_ready(c: Cluster, ex: Exec, *, timeout: int = 1800, interval: int = 10,
+               clock=time.monotonic, sleep=time.sleep) -> None:
+    """Poll every host for the ready marker. A failed marker fails at once,
+    and so does a host that takes no ssh NO_SSH_AFTER s after the first host
+    of its instance type was ready."""
     pending = c.hosts()
-    deadline = time.monotonic() + timeout
+    types = _instance_types(c)
+    deadline = clock() + timeout
+    first: dict[str, tuple[str, float]] = {}  # type -> its first ready host, and when
+    answered: set[str] = set()  # hosts that took ssh at least once
+    errors: dict[str, str] = {}  # host -> its last ssh error
     while True:
         for name, ip in list(pending.items()):
             cp = ssh(c, ip, _READY_CHECK, ex, check=False)
-            if cp.returncode != 0:
-                continue  # still booting, or sshd not up yet
+            if cp.returncode != 0:  # still booting, or sshd not up yet
+                errors[name] = tail(cp.stderr).strip() or f"ssh exited {cp.returncode}"
+                peer = first.get(types.get(ip, ""))
+                waited = clock() - peer[1] if peer else 0
+                if name not in answered and waited >= NO_SSH_AFTER:
+                    raise TimeoutError(
+                        f"{name} ({ip}) took no ssh {waited:.0f} s after {peer[0]}, of the same "
+                        f"instance type, was ready: {errors[name]}. {_CIDR_HINT}")
+                continue
+            answered.add(name)
             lines = cp.stdout.splitlines()
             if lines and lines[0] == "ready":
                 del pending[name]
+                first.setdefault(types.get(ip, ""), (name, clock()))
             elif lines and lines[0] == "failed":
                 reason = " ".join(lines[1:]).strip() or "no reason given"
                 raise RuntimeError(f"host {name} ({ip}) setup failed: {reason}")
         if not pending:
             return
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"hosts not ready after {timeout} s: {', '.join(pending)}")
-        time.sleep(interval)
+        if clock() > deadline:
+            last = "; ".join(f"{n}: {errors[n]}" for n in pending if n in errors)
+            never = [n for n in pending if n not in answered]
+            raise TimeoutError(f"hosts not ready after {timeout} s: {', '.join(pending)}"
+                               + (f" (last ssh errors: {last})" if last else "")
+                               + (f". {', '.join(never)} never took ssh. {_CIDR_HINT}"
+                                  if never else ""))
+        sleep(interval)
 
 
-def restart_controls(c: Cluster, ex: Exec) -> None:
-    """Restart control_server units and sar on every host, then wait for the ports."""
-    for name, ip in c.hosts().items():
-        cp = ssh(c, ip, _RESTART, ex, check=False)
+def restart_command() -> str:
+    """The script restart_controls runs on each host."""
+    return _RESTART
+
+
+def restart_controls(c: Cluster, ex: Exec, hosts: dict[str, str] | None = None,
+                     timeout: float | None = None) -> None:
+    """Restart control_server units and sar on every host (or on hosts: name
+    -> public IP), then wait for the ports. timeout bounds each host's call."""
+    for name, ip in (c.hosts() if hosts is None else hosts).items():
+        cp = ssh(c, ip, _RESTART, ex, check=False, timeout=timeout)
         if cp.returncode != 0:
             raise RuntimeError(
                 f"restart on {name} ({ip}) exited {cp.returncode}: {tail(cp.stdout + cp.stderr)}")

@@ -66,6 +66,8 @@ You need an AWS account and some patience. A full host sweep keeps 11 large inst
      --ssh-identity ~/.ssh/<key>.pem
    ```
 
+   If your site has more than one outbound IP, pass `--operator-cidr` once for each.
+
 5. **Run a published scenario** with the same values:
 
    ```sh

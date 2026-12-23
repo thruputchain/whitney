@@ -9,6 +9,7 @@
 # Writes <out>/whitney-<key>.tar.gz with one top dir, whitney-<key>/:
 #   bin/whitney-runner bin/control_server bin/control_cli
 #   bin/hog-exec bin/hog-db bin/hog-event bin/hog-indexer
+#   bin/whitney-auth-server bin/whitney-auth-load bin/hog_auth_bench
 #   bin/contracts/*.rv32a        (every rv32a from <build dir>/built_contracts)
 #   manifest.json
 # and <out>/whitney-<key>.tar.gz.sha256 (sha256sum -c format).
@@ -23,6 +24,9 @@ BINARIES=(
   hog-db:hogd/hog_db/hog-db
   hog-event:hogd/hog_event/hog-event
   hog-indexer:hogd/hog_indexer/hog-indexer
+  whitney-auth-server:whitney/whitney-auth-server
+  whitney-auth-load:whitney/whitney-auth-load
+  hog_auth_bench:hogd/hog_auth/hog_auth_bench
 )
 
 die() {

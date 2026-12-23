@@ -68,6 +68,15 @@ ETC=/etc/whitney
 UNIT_DIR=/etc/systemd/system
 PACKAGES=(libjemalloc2 libatomic1 libsnappy1v5 sysstat jq nvme-cli xfsprogs curl)
 
+# Auth layout hosts (auth0.., authload0..) run no control_server and no daemon.
+AUTH_ROLE=0
+case "$WHITNEY_ROLE" in
+  auth[0-9]* | authload[0-9]*)
+    AUTH_ROLE=1
+    PACKAGES+=(ethtool chrony)
+    ;;
+esac
+
 TUNING=()
 
 log() { echo "whitney-setup: $*"; }
@@ -186,6 +195,32 @@ install_packages() {
 }
 install_packages
 
+# ---- clock: chrony with the Amazon Time Sync Service (auth hosts) -------------------
+# An auth point starts only when every host's chrony is synchronised and close
+# to its source (whitney/auth_run.py, CLOCK_OFFSET_LIMIT_S): the load windows are
+# aligned by each host's own clock. The link-local Amazon Time Sync Service is
+# the only source (Ubuntu's chrony.conf reads /etc/chrony/sources.d): any other
+# *.sources there, such as Ubuntu's NTS pools, is moved aside (kept as
+# .disabled), since chrony requires an authenticated source when it has one
+# and an unreachable NTS pool would then block Amazon's.
+# configure_chrony runs under `|| die` (errexit off): each step returns 1.
+CHRONY_SOURCES=/etc/chrony/sources.d/aws.sources
+configure_chrony() {
+  local f
+  mkdir -p "$(dirname "$CHRONY_SOURCES")" || return 1
+  for f in "$(dirname "$CHRONY_SOURCES")"/*.sources; do
+    [ -e "$f" ] && [ "$f" != "$CHRONY_SOURCES" ] || continue
+    mv -f "$f" "$f.disabled" || return 1
+  done
+  echo 'server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4' >"$CHRONY_SOURCES" || return 1
+  run chronyc reload sources || run systemctl restart chrony || return 1
+  # A bounded wait (12 x 5 s) for a first sync; the point checks it again.
+  run chronyc waitsync 12 0.01 0 5 || log "chrony not synchronised yet"
+}
+if [ "$AUTH_ROLE" = 1 ]; then
+  configure_chrony || die "cannot configure chrony"
+fi
+
 # ---- archive: download, verify, extract --------------------------------------
 # The SHA-256 check comes before anything is extracted or written to systemd.
 ARCHIVE=/tmp/whitney-archive.tar.gz
@@ -198,13 +233,20 @@ fi
 mkdir -p "$OPT"
 tar -xzf "$ARCHIVE" --strip-components=1 -C "$OPT"
 rm -f "$ARCHIVE"
-for b in control_server whitney-runner; do
+WANT_BINS=(control_server whitney-runner)
+if [ "$AUTH_ROLE" = 1 ]; then
+  WANT_BINS=(whitney-auth-server whitney-auth-load)
+fi
+for b in "$${WANT_BINS[@]}"; do
   if [ ! -x "$OPT/bin/$b" ]; then
     die "archive has no $OPT/bin/$b"
   fi
 done
 
 # ---- Vector: download, verify, install ----------------------------------------
+# Auth hosts skip Vector entirely: no download, install, config, self-test or unit.
+VECTOR_VERSION_OUTPUT=""
+if [ "$AUTH_ROLE" != 1 ]; then
 # Pinned like the archive: the SHA-256 check comes before anything is installed.
 VECTOR_TAR=/tmp/whitney-vector.tar.gz
 VECTOR="$OPT/vector/bin/vector"
@@ -227,6 +269,7 @@ case "$VECTOR_VERSION_OUTPUT" in
   "vector $WHITNEY_VECTOR_VERSION "*) ;;
   *) die "vector --version says '$VECTOR_VERSION_OUTPUT', want vector $WHITNEY_VECTOR_VERSION" ;;
 esac
+fi
 
 # ---- storage -------------------------------------------------------------------
 role_has_data() {
@@ -320,7 +363,8 @@ esac
 mkdir -p "$MNT/tmp"
 read -r -a PORTS <<<"$WHITNEY_CONTROL_PORTS"
 read -r -a ROLES <<<"$WHITNEY_WORK_ROLES"
-if [ "$${#PORTS[@]}" -eq 0 ] || [ "$${#PORTS[@]}" -ne "$${#ROLES[@]}" ]; then
+# Auth hosts have no control ports and no work roles.
+if { [ "$AUTH_ROLE" != 1 ] && [ "$${#PORTS[@]}" -eq 0 ]; } || [ "$${#PORTS[@]}" -ne "$${#ROLES[@]}" ]; then
   die "control ports and work roles must pair up: $WHITNEY_CONTROL_PORTS / $WHITNEY_WORK_ROLES"
 fi
 
@@ -335,6 +379,7 @@ ENV
 done
 
 # ---- metrics: Vector config -----------------------------------------------------------
+if [ "$AUTH_ROLE" != 1 ]; then
 # Vector scrapes host metrics and the /metrics endpoint of each daemon role on
 # this host (hogd binds it to the private IP, --bind-ip) every second, adds
 # labels, and writes NDJSON to /var/lib/whitney/metrics/<run>.ndjson. The
@@ -509,6 +554,7 @@ WRAPPER
 chmod 755 /usr/local/sbin/whitney-vector
 run /usr/local/sbin/whitney-vector check ||
   die "vector config check failed (validate or self-test; see the output above)"
+fi
 
 run chown -R ubuntu:ubuntu "$OPT" "$STATE" "$MNT"
 
@@ -546,6 +592,7 @@ KillMode=control-group
 Restart=no
 UNIT
 
+if [ "$AUTH_ROLE" != 1 ]; then
 # Vector for one run. Whitney writes run.env and restarts the unit before each
 # run, and stops it (which flushes the sinks) after. Never enabled or started
 # here: without run.env the unit cannot start, so no metrics go unlabeled.
@@ -567,6 +614,7 @@ KillMode=control-group
 TimeoutStopSec=90
 Restart=no
 UNIT
+fi
 
 # ---- tuning (never fails the boot) ----------------------------------------------------
 tune_cpupower() {
@@ -604,6 +652,22 @@ if [ "$DRY_RUN" != 1 ]; then
   done
 fi
 
+# ---- auth host facts: nic and ethtool_l ---------------------------------------------------
+# nic: the interface of the default route (no route fails the boot). ethtool_l:
+# the channel counts as text, or "unavailable"; it never fails the boot.
+AUTH_FACTS='{}'
+if [ "$AUTH_ROLE" = 1 ]; then
+  NIC="$(ip -o route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')"
+  if [ -z "$NIC" ]; then
+    die "no default route: cannot name the network interface"
+  fi
+  ETHTOOL_L="$(ethtool -l "$NIC" 2>/dev/null)" || ETHTOOL_L=""
+  if [ -z "$ETHTOOL_L" ]; then
+    ETHTOOL_L=unavailable
+  fi
+  AUTH_FACTS="$(jq -nc --arg nic "$NIC" --arg ethtool_l "$ETHTOOL_L" '{nic: $nic, ethtool_l: $ethtool_l, vector: null}')"
+fi
+
 # ---- host facts ---------------------------------------------------------------------------
 write_facts() {
   local tuning_json mount_json lscpu_json
@@ -621,6 +685,7 @@ write_facts() {
     --argjson mount "$mount_json" \
     --argjson tuning "$tuning_json" \
     --argjson data_volume "$DATA_VOLUME" \
+    --argjson auth_facts "$AUTH_FACTS" \
     --arg vector_version "$WHITNEY_VECTOR_VERSION" \
     --arg vector_version_output "$VECTOR_VERSION_OUTPUT" \
     --argjson meminfo "$(jq -Rn '[inputs | capture("^(?<k>[^:]+):\\s+(?<v>[0-9]+)") | select(.k | test("Total$")) | {(.k): (.v | tonumber)}] | add' /proc/meminfo)" \
@@ -628,7 +693,7 @@ write_facts() {
       instance_type: $instance_type, ami_id: $ami_id, az: $az, mount: $mount,
       data_volume: $data_volume, tuning_applied: $tuning,
       vector: {version: $vector_version, version_output: $vector_version_output,
-               remote_write: false}}' >"$STATE/host-facts.json"
+               remote_write: false}} + $auth_facts' >"$STATE/host-facts.json"
 }
 write_facts
 

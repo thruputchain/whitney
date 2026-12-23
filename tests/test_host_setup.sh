@@ -28,6 +28,16 @@ echo '{"key":"test-key"}' >"$FX/src/whitney-test-key/manifest.json"
 COPYFILE_DISABLE=1 tar -czf "$FX/whitney-test-key.tar.gz" -C "$FX/src" whitney-test-key
 SHA="$(shasum -a 256 "$FX/whitney-test-key.tar.gz" | cut -d' ' -f1)"
 
+# Auth fixture archive: the auth binaries only (no control_server, no runner).
+mkdir -p "$FX/asrc/whitney-test-key/bin"
+for b in whitney-auth-server whitney-auth-load; do
+  printf '#!/bin/sh\nexit 0\n' >"$FX/asrc/whitney-test-key/bin/$b"
+  chmod +x "$FX/asrc/whitney-test-key/bin/$b"
+done
+echo '{"key":"test-key"}' >"$FX/asrc/whitney-test-key/manifest.json"
+COPYFILE_DISABLE=1 tar -czf "$FX/whitney-auth-key.tar.gz" -C "$FX/asrc" whitney-test-key
+ASHA="$(shasum -a 256 "$FX/whitney-auth-key.tar.gz" | cut -d' ' -f1)"
+
 # Fixture Vector release: vector-x86_64-unknown-linux-musl/bin/vector, a stub
 # that prints the pinned version and logs any other call's arguments.
 mkdir -p "$FX/vsrc/vector-x86_64-unknown-linux-musl/bin"
@@ -57,10 +67,10 @@ COPYFILE_DISABLE=1 tar -czf "$FX/vector.tar.gz" -C "$FX/vsrc" ./vector-x86_64-un
 VSHA="$(shasum -a 256 "$FX/vector.tar.gz" | cut -d' ' -f1)"
 
 # render <out-file> <role> <storage> <sha> <ports-hcl> <roles-hcl> [ebs-volume-type]
-#        [metrics-ports-hcl] [vector-sha]
+#        [metrics-ports-hcl] [vector-sha] [archive-file]
 render() {
   local out="$1" role="$2" storage="$3" sha="$4" ports="$5" roles="$6" vtype="${7:-gp3}"
-  local metrics="${8:-"{}"}" vsha="${9:-$VSHA}"
+  local metrics="${8:-"{}"}" vsha="${9:-$VSHA}" archive="${10:-whitney-test-key.tar.gz}"
   local d="$WORK/render-${out##*/}"
   mkdir -p "$d"
   cat >"$d/main.tf" <<TF
@@ -69,7 +79,7 @@ output "script" {
     role           = "$role"
     storage        = "$storage"
     ebs_volume_type = "$vtype"
-    archive_url    = "file:///fixture/whitney-test-key.tar.gz"
+    archive_url    = "file:///fixture/$archive"
     archive_sha256 = "$sha"
     control_ports  = $ports
     work_roles     = $roles
@@ -107,12 +117,14 @@ STUB
   docker run --rm -e WHITNEY_DRY_RUN=1 -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -v "$FX:/fixture:ro" -v "$stub:/stub:ro" -v "$o:/out" ubuntu:26.04 bash -c '
     apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq curl jq >/dev/null 2>&1
+    [ -x /stub/pre.sh ] && /stub/pre.sh  # the host as a case wants it before setup
     PATH=/stub:$PATH bash /fixture/setup.sh >/out/stdout 2>/out/stderr; echo $? >/out/exit
     cp -a /etc/systemd/system /out/units 2>/dev/null
     cp -a /etc/whitney /out/env 2>/dev/null
     cp -a /var/lib/whitney /out/state 2>/dev/null
     cp -a /opt/whitney /out/opt 2>/dev/null
     cp -a /run/whitney /out/run 2>/dev/null
+    cp -a /etc/chrony /out/chrony 2>/dev/null
     cp -a /usr/local/sbin/whitney-vector /out/whitney-vector 2>/dev/null
     # The Vector wrapper, with the stub vector: check mode, then a start
     # without and with each remote-write auth form.
@@ -252,6 +264,9 @@ check "A: remote sink gives up after 3 retries" grep -qx 'request.retry_attempts
 check "A: vector stops within 10 s" grep -q -- '--graceful-shutdown-limit-secs 10 ' "$A/vector-bearer"
 check "A: bearer auth sink" bash -c "grep -qx 'strategy = \"bearer\"' '$A/rt-bearer/remote.toml' && grep -qxF 'token = \"\${WHITNEY_REMOTE_WRITE_BEARER_TOKEN}\"' '$A/rt-bearer/remote.toml'"
 check "A: no credential in any remote config" bash -c "! grep -rqE 'pw-secret|tok-secret|rw.example' '$A/rt-basic' '$A/rt-bearer'"
+check "A: exec host facts have no auth keys" jq -e 'has("nic") == false and has("ethtool_l") == false' "$F"
+check "A: exec packages have no ethtool" bash -c "! grep 'apt-get install' '$A/stdout' | grep -q ethtool"
+check "A: exec hosts leave chrony alone" bash -c "! grep -q chrony '$A/stdout' && ! test -e '$A/chrony/sources.d/aws.sources'"
 check "A: host facts record vector" jq -e '.vector.version == "0.43.0" and (.vector.version_output | startswith("vector 0.43.0 ")) and .vector.remote_write == false' "$F"
 
 # ---- Case B: wrong sha ---------------------------------------------------
@@ -391,6 +406,101 @@ check "V: no ready file" bash -c "! test -e '$VV/run/ready'"
 render "$WORK/m.sh" db tmpfs "$SHA" "$PORTS1" '["db"]' gp3 '{ event = 9101 }'
 run_case m "$WORK/m.sh"
 check "M: bad metrics entry fails setup" grep -q "bad metrics port entry: event=9101" "$WORK/m/run/failed"
+
+# ---- Cases S-W: auth layout (auth0.., authload0..) -----------------------------------
+# ip and ethtool are stubbed: the container has neither.
+auth_stubs() { # auth_stubs <case> <default-route-line|""> <ethtool: ok|fail>
+  local d="$WORK/stub-$1"
+  mkdir -p "$d"
+  printf '#!/bin/sh\n[ -n "%s" ] && echo "%s"\nexit 0\n' "$2" "$2" >"$d/ip"
+  if [ "$3" = ok ]; then
+    printf '#!/bin/sh\necho "Channel parameters for $2:"\necho "Combined:	32"\n' >"$d/ethtool"
+  else
+    printf '#!/bin/sh\necho "Operation not supported" >&2\nexit 1\n' >"$d/ethtool"
+  fi
+  chmod +x "$d/ip" "$d/ethtool"
+}
+ROUTE='default via 10.42.1.1 dev ens5 proto dhcp src 10.42.1.10 metric 100'
+
+auth_stubs s "$ROUTE" ok
+# Ubuntu's chrony package ships NTS pools in sources.d (and a host may have more).
+cat >"$WORK/stub-s/pre.sh" <<'PRE'
+#!/bin/sh
+mkdir -p /etc/chrony/sources.d
+echo 'pool 1.ntp.ubuntu.com iburst maxsources 1 nts prefer' >/etc/chrony/sources.d/ubuntu-ntp-pools.sources
+echo 'server time.example.invalid iburst' >/etc/chrony/sources.d/other.sources
+PRE
+chmod +x "$WORK/stub-s/pre.sh"
+# A wrong Vector sha: an auth host must not even fetch Vector.
+render "$WORK/s.sh" auth0 tmpfs "$ASHA" '[]' '[]' gp3 '{}' "$BAD" whitney-auth-key.tar.gz
+run_case s "$WORK/s.sh"
+S="$WORK/s"
+check "S: auth host setup exits 0" grep -qx 0 "$S/exit"
+check "S: auth binaries extracted" bash -c "test -x '$S/opt/bin/whitney-auth-server' && test -x '$S/opt/bin/whitney-auth-load'"
+check "S: ethtool is installed" grep -q 'apt-get install.* ethtool' "$S/stdout"
+check "S: chrony is installed" grep -q 'apt-get install.* chrony' "$S/stdout"
+check "S: Amazon Time Sync is the preferred source" grep -qx 'server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4' "$S/chrony/sources.d/aws.sources"
+check "S: the source is the file's only line" bash -c "[ \$(wc -l <'$S/chrony/sources.d/aws.sources') -eq 1 ]"
+check "S: chrony reloads its sources" grep -qx 'DRYRUN: chronyc reload sources' "$S/stdout"
+check "S: a bounded wait for sync" grep -qx 'DRYRUN: chronyc waitsync 12 0.01 0 5' "$S/stdout"
+check "S: Amazon Time Sync is the only source" bash -c "[ \"\$(cd '$S/chrony/sources.d' && ls -1 -- *.sources)\" = aws.sources ]"
+check "S: Ubuntu's NTS pools are moved aside, kept" grep -qx 'pool 1.ntp.ubuntu.com iburst maxsources 1 nts prefer' "$S/chrony/sources.d/ubuntu-ntp-pools.sources.disabled"
+check "S: other sources are moved aside too" test -f "$S/chrony/sources.d/other.sources.disabled"
+check "S: no control env files" bash -c "! ls '$S/env' | grep -q '^control-'"
+check "S: only sar is started" grep -qx 'DRYRUN: systemctl start whitney-sar.service' "$S/stdout"
+check "S: vector not started or enabled" bash -c "! grep -qE 'systemctl (start|enable).*whitney-vector' '$S/stdout'"
+check "S: no vector installed, configured or unit written" bash -c "! test -e '$S/opt/vector' && ! test -e '$S/env/vector' && ! test -e '$S/whitney-vector' && ! test -e '$S/units/whitney-vector.service'"
+check "S: no vector output" bash -c "! grep -qi vector '$S/stdout'"
+check "S: facts have no vector" jq -e '.vector == null' "$S/state/host-facts.json"
+check "S: ready written" test -f "$S/run/ready"
+check "S: facts name the default-route nic" jq -e '.nic == "ens5" and .role == "auth0"' "$S/state/host-facts.json"
+check "S: facts carry ethtool -l output" jq -e '.ethtool_l | contains("Combined:") and contains("ens5")' "$S/state/host-facts.json"
+check "S: shellcheck passes (auth)" shellcheck -s bash "$WORK/s.sh"
+
+auth_stubs t "$ROUTE" fail
+render "$WORK/t.sh" authload0 tmpfs "$ASHA" '[]' '[]' gp3 '{}' "$VSHA" whitney-auth-key.tar.gz
+run_case t "$WORK/t.sh"
+T="$WORK/t"
+check "T: failing ethtool -l does not fail the boot" grep -qx 0 "$T/exit"
+check "T: ethtool_l is unavailable" jq -e '.ethtool_l == "unavailable" and .nic == "ens5"' "$T/state/host-facts.json"
+
+auth_stubs u "" ok
+render "$WORK/u.sh" auth0 tmpfs "$ASHA" '[]' '[]' gp3 '{}' "$VSHA" whitney-auth-key.tar.gz
+run_case u "$WORK/u.sh"
+U2="$WORK/u"
+check "U: no default route fails the boot" bash -c "test -s '$U2/exit' && ! grep -qx 0 '$U2/exit'"
+check "U: failed marker says no default route" grep -q 'no default route' "$U2/run/failed"
+check "U: no ready file" bash -c "! test -e '$U2/run/ready'"
+
+auth_stubs w "$ROUTE" ok
+render "$WORK/w.sh" auth0 tmpfs "$SHA" '[]' '[]'
+run_case w "$WORK/w.sh"
+W="$WORK/w"
+check "W: archive without the auth binaries fails an auth host" bash -c "test -s '$W/exit' && ! grep -qx 0 '$W/exit'"
+check "W: failed marker names the missing binary" grep -q 'archive has no /opt/whitney/bin/whitney-auth-server' "$W/run/failed"
+
+# ---- Cases X-Z: chrony configuration failures, and a second run -----------------------
+# configure_chrony runs under `|| die`, where errexit is off: each step must
+# fail the boot on its own.
+chrony_case() { # chrony_case <case> <pre.sh body>
+  auth_stubs "$1" "$ROUTE" ok
+  printf '#!/bin/sh\n%s\n' "$2" >"$WORK/stub-$1/pre.sh"
+  chmod +x "$WORK/stub-$1/pre.sh"
+  render "$WORK/$1.sh" auth0 tmpfs "$ASHA" '[]' '[]' gp3 '{}' "$VSHA" whitney-auth-key.tar.gz
+  run_case "$1" "$WORK/$1.sh"
+}
+chrony_case x 'mkdir -p /etc/chrony && touch /etc/chrony/sources.d'
+check "X: sources.d that cannot be made fails the boot" bash -c "test -s '$WORK/x/exit' && ! grep -qx 0 '$WORK/x/exit'"
+check "X: failed marker names chrony" grep -q 'cannot configure chrony' "$WORK/x/run/failed"
+check "X: no reload after the failure" bash -c "! grep -q 'chronyc reload' '$WORK/x/stdout'"
+chrony_case y 'mkdir -p /etc/chrony/sources.d/aws.sources'
+check "Y: a source file that cannot be written fails the boot" grep -q 'cannot configure chrony' "$WORK/y/run/failed"
+check "Y: no reload after the failure" bash -c "! grep -q 'chronyc reload' '$WORK/y/stdout'"
+# Idempotent: a host set up before (pools already aside, our source there).
+chrony_case z 'mkdir -p /etc/chrony/sources.d && echo old >/etc/chrony/sources.d/ubuntu-ntp-pools.sources.disabled && echo stale >/etc/chrony/sources.d/aws.sources'
+check "Z: a second setup exits 0" grep -qx 0 "$WORK/z/exit"
+check "Z: the source is rewritten" grep -qx 'server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4' "$WORK/z/chrony/sources.d/aws.sources"
+check "Z: what was moved aside stays" grep -qx old "$WORK/z/chrony/sources.d/ubuntu-ntp-pools.sources.disabled"
 
 # ---- shellcheck -----------------------------------------------------------
 check "shellcheck passes (tmpfs)" shellcheck -s bash "$WORK/a.sh"

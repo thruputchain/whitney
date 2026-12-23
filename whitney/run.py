@@ -45,7 +45,7 @@ class RunResult:
 class RunOptions:
     bucket: str
     ssh_key_name: str
-    operator_cidr: str
+    operator_cidrs: tuple[str, ...]
     ssh_identity: Path | None = None
     arch: str = "znver5"
     archive: Path | None = None  # prebuilt archive: skip the build
@@ -75,16 +75,25 @@ def _log(msg: str) -> None:
 
 
 def new_run_dir(results_root: Path, s: Scenario, n: int, rep: int,
-                now: datetime | None = None, cores: int | None = None) -> Path:
+                now: datetime | None = None, cores: int | None = None,
+                m: int | None = None) -> Path:
     """Create results/<YYYYMMDD-HHMM>-<scenario>-<hogd_ref>-n<N>-r<rep>/ (UTC),
-    with -c<K> after N when the scenario has exec_cores."""
+    with -c<K> after N when the scenario has exec_cores. An auth point
+    (kind auth) has both K (server cores) and M (load hosts): -n<N>-c<K>-m<M>."""
     for what, value in (("scenario name", s.name), ("hogd_ref", s.hogd_ref)):
         if not SAFE_NAME.fullmatch(value):
             raise ValueError(f"{what} must match {SAFE_NAME.pattern} for the run dir: {value!r}")
-    if bool(s.exec_cores) != (cores is not None):
-        raise ValueError(f"run cores {cores} do not fit exec_cores {s.exec_cores}")
+    if s.kind == "auth":
+        if cores is None or m is None:
+            raise ValueError(f"an auth run dir needs K and M, got cores={cores} m={m}")
+        c = f"-c{cores}-m{m}"
+    else:
+        if m is not None:
+            raise ValueError("M (load hosts) is for auth run dirs only")
+        if bool(s.exec_cores) != (cores is not None):
+            raise ValueError(f"run cores {cores} do not fit exec_cores {s.exec_cores}")
+        c = f"-c{cores}" if cores is not None else ""
     now = now or datetime.now(timezone.utc)
-    c = f"-c{cores}" if cores is not None else ""
     d = results_root / f"{now:%Y%m%d-%H%M}-{s.name}-{s.hogd_ref}-n{n}{c}-r{rep}"
     results_root.mkdir(parents=True, exist_ok=True)
     d.mkdir()  # FileExistsError: same run started in the same minute
@@ -92,11 +101,13 @@ def new_run_dir(results_root: Path, s: Scenario, n: int, rep: int,
 
 
 def write_run_inputs(run_dir: Path, s: Scenario, a: Archive, command: list[str],
-                     aws: dict | None = None) -> None:
+                     aws: dict | None = None, checkout: dict | None = None) -> None:
     """Resolved scenario, manifest, archive hash, whitney command line, and the
-    AWS credential mode and caller (aws.json)."""
+    AWS credential mode and caller (aws.json). checkout: the Whitney checkout
+    running the sweep (commit, dirty), added to the manifest as whitney_checkout."""
     (run_dir / "scenario.resolved.toml").write_text(s.to_toml())
-    (run_dir / "manifest.json").write_text(json.dumps(a.manifest, indent=2) + "\n")
+    manifest = a.manifest if checkout is None else {**a.manifest, "whitney_checkout": checkout}
+    (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (run_dir / "archive.sha256").write_text(a.sha256 + "\n")
     _add_command(run_dir, "whitney", shlex.join(command))
     if aws is not None:
@@ -128,9 +139,13 @@ def write_status(run_dir: Path, status: str, error: str | None, started_at: str,
 
 
 def add_cleanup(run_dir: Path, notes: list[str]) -> None:
-    """Add tag sweep notes (orphaned instances) to status.json as "cleanup"."""
+    """Add tag sweep notes (orphaned instances) to status.json as "cleanup".
+    Called after a destroy, maybe while an exception (an interrupt) unwinds:
+    then a failed write is logged so it does not replace that exception;
+    otherwise it raises."""
     if not notes:
         return
+    unwinding = sys.exception() is not None  # read here: inside a handler it is that error
     try:
         doc = json.loads((run_dir / "status.json").read_text())
     except (OSError, ValueError):
@@ -139,7 +154,12 @@ def add_cleanup(run_dir: Path, notes: list[str]) -> None:
         doc = {"status": "failed", "error": "no status recorded", "started_at": None,
                "finished_at": None}
     doc["cleanup"] = [*doc.get("cleanup", []), *(redact(n) for n in notes)]
-    write_text_atomic(run_dir / "status.json", json.dumps(doc, indent=2) + "\n")
+    try:
+        write_text_atomic(run_dir / "status.json", json.dumps(doc, indent=2) + "\n")
+    except OSError as e:
+        if not unwinding:
+            raise
+        _log(f"cannot add cleanup notes to {run_dir / 'status.json'}: {e}")
 
 
 def read_status(run_dir: Path) -> str | None:
@@ -550,11 +570,11 @@ def run_scenario(s: Scenario, n: int, opts: RunOptions, ex: Exec,
     try:
         url = upload_archive(archive, opts.bucket, ex, region=s.region)
         cluster = apply_cluster(s, n, url, archive.sha256, workdir, ex,
-                                ssh_key_name=opts.ssh_key_name, operator_cidr=opts.operator_cidr,
+                                ssh_key_name=opts.ssh_key_name, operator_cidrs=opts.operator_cidrs,
                                 max_lifetime_minutes=opts.max_lifetime_minutes,
                                 ssh_identity=opts.ssh_identity, tofu_env=creds.tofu_env,
                                 instance_create_timeout=opts.instance_create_timeout,
-                                apply_timeout=opts.apply_timeout)
+                                apply_timeout=opts.apply_timeout, remote_write=opts.remote_write)
         result = run_once(s, cluster, n, 1, run_dir, ex, runner_timeout=opts.runner_timeout,
                           remote_write=opts.remote_write, cores=cores)
     except Exception as e:  # noqa: BLE001 - recorded as a failed run

@@ -598,8 +598,10 @@ run_multiexec_bench(const whitney::Roles &roles, const whitney::Options &opts,
   const CryptographicScheme scheme =
       whitney::parse_signature_scheme(opts.signature_scheme).value();
   LoadgenRpc loadgen;
-  auto loadgen_result =
-      loadgen.generate_erc20_payments_experiment(config, scheme)();
+  // hogd #5131 made this return LoadgenResult, not Async<LoadgenResult>.
+  // MaybeAsync takes either, so older hogd refs still build.
+  auto loadgen_result = x23::MaybeAsync{
+      loadgen.generate_erc20_payments_experiment(config, scheme)}();
   if (loadgen_result.error() != LoadgenRPCError::kLoadgenRPCErrorOK) {
     panic("Failed to generate loadgen experiment");
   }

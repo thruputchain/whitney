@@ -81,6 +81,16 @@ def _positive_hours(value: str) -> float:
     return h
 
 
+def _positive_float(value: str) -> float:
+    try:
+        x = float(value)
+    except ValueError:
+        x = 0.0
+    if not (math.isfinite(x) and x > 0):
+        raise argparse.ArgumentTypeError(f"must be a positive number: {value!r}")
+    return x
+
+
 def _duration(value: str) -> str:
     """A Go duration as tofu timeouts take it (for example 6m, 1h30m), above 0."""
     try:
@@ -97,8 +107,10 @@ def _add_cluster_args(p: argparse.ArgumentParser, max_hours: int) -> None:
                    help="build arch when no --archive is given")
     p.add_argument("--archive", type=Path, help="prebuilt archive to use instead of building")
     p.add_argument("--ssh-key-name", required=True, help="EC2 key pair name for the hosts")
-    p.add_argument("--operator-cidr", required=True, type=_cidr,
-                   help="CIDR allowed to SSH to the hosts, for example 198.51.100.7/32")
+    p.add_argument("--operator-cidr", required=True, type=_cidr, action="append",
+                   dest="operator_cidrs",
+                   help="CIDR allowed to SSH to the hosts, for example 198.51.100.7/32. "
+                        "Repeat it for each outbound IP of your site")
     p.add_argument("--ssh-identity", type=Path, help="private key file for ssh and scp")
     p.add_argument("--runner-timeout", type=_positive_int, default=RUNNER_TIMEOUT,
                    metavar="SECONDS", help="kill whitney-runner after this many seconds")
@@ -121,6 +133,15 @@ def _add_cluster_args(p: argparse.ArgumentParser, max_hours: int) -> None:
                    help="also send each host's per-second metrics to this Prometheus "
                         f"remote-write endpoint (https). Credentials come only from {USER_ENV} "
                         f"and {PASS_ENV}, or {TOKEN_ENV}")
+
+
+def _exclude(value: str) -> tuple[str, int]:
+    """SWEEP:REP as (sweep dir name, rep)."""
+    sweep, sep, rep = value.rpartition(":")
+    name = Path(sweep).name if sep else ""
+    if not name:
+        raise argparse.ArgumentTypeError(f"must be <sweep dir>:<rep>: {value!r}")
+    return name, _positive_int(rep)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -150,14 +171,38 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("scenario")
     s.add_argument("--bucket", required=True)
     s.add_argument("--seed", type=int)
-    s.add_argument("--keep", action="store_true", help="leave each cluster up after its repetition")
+    s.add_argument("--keep", action="store_true",
+                   help="leave each cluster up after its repetition (not with --budget-usd). "
+                        "An auth cluster is destroyed even with --keep when its "
+                        "repetition is interrupted or leaves it dirty")
     s.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE")
+    s.add_argument("--budget-usd", type=_positive_float, metavar="USD",
+                   help="auth sweeps: stop when the spend would pass USD. Checked before "
+                        "each repetition (spend so far plus the larger of the last "
+                        "cluster's cost and the plan's) and before each point (spend so "
+                        "far, the live cluster's cost, one more point and the cluster's "
+                        "destroy). Needs --usd-per-instance-hour; not with --keep")
+    s.add_argument("--usd-per-instance-hour", type=_positive_float, metavar="USD",
+                   help="the hourly price of one host, for --budget-usd")
     _add_cluster_args(s, SWEEP_MAX_HOURS)
 
     for name in ("summarize", "chart"):
         c = sub.add_parser(name, help=f"{name} results", allow_abbrev=False)
         c.add_argument("results_root")
-        c.add_argument("--batch-size", type=int, required=True)
+        c.add_argument("--batch-size", type=int,
+                       help="the batch size to summarize (exec results; required there). "
+                            "Auth results have none")
+
+    ar = sub.add_parser("auth-report", allow_abbrev=False,
+                        help="summary and chart of one or more auth sweeps (both schemes "
+                             "in one chart)")
+    ar.add_argument("sweeps", nargs="+", type=Path, help="auth sweep dir")
+    ar.add_argument("--out", required=True, type=Path,
+                    help="dir for auth-summary.{csv,md} and auth-scaling.{svg,png}")
+    ar.add_argument("--exclude", action="append", default=[], type=_exclude,
+                    metavar="SWEEP:REP",
+                    help="leave out repetition REP of sweep dir SWEEP (a path or its name): "
+                         "the failed rep that a rerun sweep replaces. Repeatable")
 
     pub = sub.add_parser("publish", allow_abbrev=False,
                          help="copy sweep or run dirs without private details, to commit "
@@ -167,6 +212,11 @@ def build_parser() -> argparse.ArgumentParser:
     pub.add_argument("--batch-size", type=_positive_int,
                      help="batch size of the summary and chart (default: the scenario's "
                           "only batch size)")
+    pub.add_argument("--exclude", action="append", default=[], type=_exclude,
+                     metavar="SWEEP:REP",
+                     help="leave out repetition REP of auth sweep dir SWEEP from the "
+                          "summaries, as auth-report --exclude (recorded in INDEX.md; its "
+                          "files are still published). Repeatable")
     return p
 
 
@@ -192,6 +242,9 @@ def _run(args: argparse.Namespace, command: list[str], ex: Exec) -> int:
     except (ScenarioError, OSError) as e:
         print(f"whitney: {e}", file=sys.stderr)
         return 2
+    if s.kind == "auth" and args.command == "run":
+        print("whitney: auth scenarios have no single run: use whitney sweep", file=sys.stderr)
+        return 2
     remote_write = None
     if args.metrics_remote_write is not None:
         try:  # before any build or spend
@@ -200,7 +253,7 @@ def _run(args: argparse.Namespace, command: list[str], ex: Exec) -> int:
             print(f"whitney: {e}", file=sys.stderr)
             return 2
     opts = RunOptions(bucket=args.bucket, ssh_key_name=args.ssh_key_name,
-                      operator_cidr=args.operator_cidr, ssh_identity=args.ssh_identity,
+                      operator_cidrs=tuple(args.operator_cidrs), ssh_identity=args.ssh_identity,
                       arch=args.arch, archive=args.archive, keep=args.keep,
                       runner_timeout=args.runner_timeout,
                       max_lifetime_minutes=math.ceil(args.max_hours * 60),
@@ -210,7 +263,9 @@ def _run(args: argparse.Namespace, command: list[str], ex: Exec) -> int:
     try:
         with _signals_raise():
             if args.command == "sweep":
-                results = sweep(s, opts, ex, seed=args.seed, command=command)
+                results = sweep(s, opts, ex, seed=args.seed, command=command,
+                                budget_usd=args.budget_usd,
+                                usd_per_instance_hour=args.usd_per_instance_hour)
             else:
                 r = run_scenario(s, args.n, opts, ex, command, cores=args.cores)
     except KeyboardInterrupt as e:  # Ctrl-C, SIGTERM, SIGHUP: cleanup already ran
@@ -239,10 +294,17 @@ def _run(args: argparse.Namespace, command: list[str], ex: Exec) -> int:
 
 
 def _results(args: argparse.Namespace) -> int:
+    from whitney.auth_results import tree_kind
     from whitney.chart import scaling_chart
     from whitney.results import load_runs, summarize, write_summary
     root = Path(args.results_root)
     try:
+        if tree_kind(root) == "auth":
+            if args.batch_size is not None:
+                raise ValueError("auth results have no batch size: leave out --batch-size")
+            return _auth_results(args.command, [root], root, set())
+        if args.batch_size is None:
+            raise ValueError("--batch-size is required for exec results")
         runs = load_runs(root)
         if not runs:
             raise ValueError(f"no run dirs under {root}")
@@ -262,10 +324,42 @@ def _results(args: argparse.Namespace) -> int:
     return 0
 
 
+def _auth_results(command: str, roots: list[Path], out: Path,
+                  exclude: set[tuple[str, int]]) -> int:
+    """summarize (auth-summary), chart (auth-scaling) or auth-report (both)
+    of the auth runs under roots, into out. Raises ValueError and OSError."""
+    from whitney.auth_results import load_auth_runs, summarize_auth, write_auth_summary
+    from whitney.chart import auth_scaling_chart
+    rows = summarize_auth(load_auth_runs(roots, exclude))
+    if command in ("summarize", "auth-report"):
+        out.mkdir(parents=True, exist_ok=True)
+        write_auth_summary(rows, out / "auth-summary")
+    if command in ("chart", "auth-report"):
+        auth_scaling_chart(rows, out / "auth-scaling")
+    if command != "chart":
+        print((out / "auth-summary.md").read_text(), end="")
+    return 0
+
+
+def _auth_report(args: argparse.Namespace) -> int:
+    from whitney.auth_results import tree_kind
+    try:
+        for s in args.sweeps:
+            if not s.is_dir():
+                raise ValueError(f"not a dir: {s}")
+            if tree_kind(s) != "auth":
+                raise ValueError(f"not an auth sweep: {s}")
+        return _auth_results("auth-report", args.sweeps, args.out, set(args.exclude))
+    except (ValueError, OSError) as e:
+        print(f"whitney: {e}", file=sys.stderr)
+        return 2
+
+
 def _publish(args: argparse.Namespace) -> int:
     from whitney.publish import PublishError, publish
     try:
-        out = publish([Path(s) for s in args.src], args.out, args.batch_size)
+        out = publish([Path(s) for s in args.src], args.out, args.batch_size,
+                      set(args.exclude))
     except (PublishError, ValueError, OSError) as e:
         print(f"whitney: {e}", file=sys.stderr)
         return 2
@@ -292,6 +386,8 @@ def main(argv: list[str] | None = None, ex: Exec | None = None) -> int:
     args = build_parser().parse_args(raw)
     if args.command in ("summarize", "chart"):
         return _results(args)
+    if args.command == "auth-report":
+        return _auth_report(args)
     if args.command == "publish":
         return _publish(args)
     if args.command in ("run", "sweep"):
