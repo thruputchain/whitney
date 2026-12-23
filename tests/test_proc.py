@@ -243,7 +243,7 @@ def test_run_parallel_a_child_ignoring_sigterm_does_not_block_the_others():
     from whitney.proc import run_parallel
     ex = SubprocessExec(echo=None, stop_grace=1)
     start = time.monotonic()
-    done = run_parallel(ex, [(["sh", "-c", "trap '' TERM; sleep 30"], {"timeout": 0.1}),
+    done = run_parallel(ex, [(["sh", "-c", "trap '' TERM; exec sleep 30"], {"timeout": 0.1}),
                              (["sleep", "30"], {"timeout": 0.3})])
     assert all(isinstance(d.result, CommandTimeout) for d in done)
     assert done[1].at - start < 0.8  # not after the first child's 1 s grace
