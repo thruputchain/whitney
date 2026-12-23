@@ -223,6 +223,50 @@ def test_run_parallel_timeout_counts_from_each_start():
     assert time.monotonic() - start < 2
 
 
+def test_run_parallel_a_slow_child_does_not_hold_back_a_later_timeout():
+    """Each child is stopped at its own deadline, and one that ends after it
+    is a timeout, even while an earlier child is still running."""
+    from whitney.proc import run_parallel
+    ex = SubprocessExec(echo=None, stop_grace=5)
+    start = time.monotonic()
+    done = run_parallel(ex, [(["sleep", "0.6"], {"timeout": 2}),
+                             (["sleep", "0.4"], {"timeout": 0.1}),
+                             (["sleep", "30"], {"timeout": 0.1})])
+    assert done[0].result.returncode == 0
+    assert isinstance(done[1].result, CommandTimeout)
+    assert isinstance(done[2].result, CommandTimeout)
+    assert done[2].at - start < 0.5  # stopped at its deadline, not after the first child
+    assert done[1].at < done[0].at  # collected when done, results still in job order
+
+
+def test_run_parallel_a_child_ignoring_sigterm_does_not_block_the_others():
+    from whitney.proc import run_parallel
+    ex = SubprocessExec(echo=None, stop_grace=1)
+    start = time.monotonic()
+    done = run_parallel(ex, [(["sh", "-c", "trap '' TERM; sleep 30"], {"timeout": 0.1}),
+                             (["sleep", "30"], {"timeout": 0.3})])
+    assert all(isinstance(d.result, CommandTimeout) for d in done)
+    assert done[1].at - start < 0.8  # not after the first child's 1 s grace
+    assert done[0].at - start < 3
+
+
+def test_child_done_when_it_exits_during_the_deadline_stop():
+    """It exits between done()'s poll and terminate()'s: no SIGTERM went out,
+    and done() must not fail on that."""
+    from whitney.proc import _Child
+
+    class P:
+        stdout = stderr = None
+        polls = iter([None, 0])
+
+        def poll(self):
+            return next(self.polls, 0)
+
+    c = _Child(SubprocessExec(echo=None, stop_grace=5), P(), ["x"], False, False, 0.0)
+    c.end = time.monotonic() - 10
+    assert c.done() is True and c.overdue and c.term_at == []
+
+
 def test_run_parallel_interrupt_stops_every_child(tmp_path):
     from whitney.proc import run_parallel
     ex = SubprocessExec(echo=None, stop_grace=5)

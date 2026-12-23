@@ -183,6 +183,31 @@ class _Child:
         # sets ident before a thread is joinable, so ident does not tell.
         self.started: list[threading.Thread] = []
         self.term_at: list[float] = []  # when SIGTERM went out; never send a second one
+        self.overdue = False  # done() saw its deadline pass before it exited
+
+    def done(self) -> bool:
+        """For run_parallel: whether wait() returns without waiting. A child
+        past its deadline gets SIGTERM here, once, and is done when it exits
+        or its stop grace is over (wait() then SIGKILLs it). One that exits
+        after its deadline counts as timed out, to within the poll interval."""
+        now = time.monotonic()
+        late = self.end is not None and now >= self.end
+        # Known limit (as before run_parallel collected children as they end):
+        # wait() joins the output readers without a bound, so a descendant
+        # that keeps the pipes open blocks it. ssh and scp children do not.
+        if self.p.poll() is not None:
+            self.overdue = self.overdue or late
+            return True
+        if not late:
+            return False
+        if not self.overdue:
+            self.overdue = True
+            self.ex._say(f"whitney: {self.argv[0]} ran past {self.timeout:g} s; stopping it")
+        self.terminate()
+        # No SIGTERM went out if it exited since the poll above: the grace
+        # then counts from the deadline, and the next done() sees the exit.
+        since = self.term_at[0] if self.term_at else self.end
+        return now - since >= self.ex.stop_grace
 
     def terminate(self) -> None:
         """SIGTERM once, without waiting (stop() waits)."""
@@ -229,13 +254,15 @@ class _Child:
             self._close()
         cp = CompletedProcess(self.argv, p.returncode, "".join(self.out), "".join(self.err))
         shown = CompletedProcess(self.argv, cp.returncode, "", cp.stderr) if self.secret else cp
-        if timed_out:
+        if timed_out or self.overdue:
             raise CommandTimeout(shown, self.timeout or 0)
         if self.check and cp.returncode != 0:
             raise CommandError(shown)
         return cp
 
 
+# How often run_parallel looks at its running children (s).
+POLL_S = 0.02
 # How many children run_parallel runs at once.
 PARALLEL_LIMIT = 16
 
@@ -263,7 +290,9 @@ def run_parallel(ex: Exec, jobs: list[tuple[list[str], dict]], limit: int = PARA
     A timeout may be a callable (the time left of a deadline): it is read
     when the job's wave starts, so a later wave gets only what is left. An
     Exception it raises (the deadline passed) is the job's result, and the
-    job is not started. on_start (if any) is called as each job starts."""
+    job is not started. on_start (if any) is called as each job starts.
+    Each child is collected when it is done, so it is stopped at its own
+    deadline whatever the others do (see _Child.done)."""
     start = getattr(ex, "start", None)
     out: list[Done] = []
     for i in range(0, len(jobs), limit):
@@ -298,15 +327,29 @@ def run_parallel(ex: Exec, jobs: list[tuple[list[str], dict]], limit: int = PARA
                         on_start()
                 except Exception as e:  # noqa: BLE001 - could not start: its result
                     running.append(e)
-            for h in running:
+            # Collect each child when it is done (it exited, or its own
+            # deadline stopped it), not in order: a slow child must not hold
+            # back a later child's timeout.
+            results: list[Done | None] = [None] * len(running)
+            pending = {}
+            for i, h in enumerate(running):
                 if isinstance(h, Exception):
-                    out.append(Done(h, clock()))
-                    continue
-                try:
-                    r = h.wait()
-                except Exception as e:  # noqa: BLE001 - the job's result
-                    r = e
-                out.append(Done(r, clock()))
+                    results[i] = Done(h, clock())
+                else:
+                    pending[i] = h
+            while pending:
+                for i, h in list(pending.items()):
+                    if getattr(h, "done", None) is not None and not h.done():
+                        continue  # a handle without done() (a test fake) is waited at once
+                    try:
+                        r = h.wait()
+                    except Exception as e:  # noqa: BLE001 - the job's result
+                        r = e
+                    results[i] = Done(r, clock())
+                    del pending[i]
+                if pending:
+                    time.sleep(POLL_S)
+            out.extend(d for d in results if d is not None)
         except BaseException as e:
             alive = [h for h in running if not isinstance(h, Exception)]
             for h in alive:  # SIGTERM to all first, then wait out each grace
